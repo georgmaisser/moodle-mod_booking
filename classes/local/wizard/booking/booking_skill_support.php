@@ -335,6 +335,17 @@ class booking_skill_support {
                 return self::resolve_last_preview_option_ids_for_user($cmid, $userid);
             }
             $rows = self::search_option_candidates($cmid, trim((string)$input['optionquery']), 500, '')['rows'];
+            // A match in the title outranks matches in other fields (description, location, trainer): when the
+            // query names titles, only those options are the targets of the change. Matches in other fields alone
+            // stay selectable (Wunderbyte-GmbH/Wunderbyte-GmbH#2884: "yoga" also selected the ten options of a
+            // trainer whose name is Yoga).
+            $bytitle = array_values(array_filter(
+                $rows,
+                static fn(array $row): bool => (int)($row['searchrank'] ?? 2) < 2
+            ));
+            if (!empty($bytitle)) {
+                $rows = $bytitle;
+            }
             return array_values(array_map(fn(array $row): int => (int)($row['optionid'] ?? 0), $rows));
         }
 

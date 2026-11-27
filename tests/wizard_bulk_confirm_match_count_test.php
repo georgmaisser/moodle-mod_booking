@@ -164,4 +164,75 @@ final class wizard_bulk_confirm_match_count_test extends booking_advanced_testca
         );
         $this->assertNotEmpty($issues[0]['remedy_options'] ?? [], 'the issue must offer remedies');
     }
+
+    /**
+     * Seeds two options with the word in the title and three that carry it only in the name of their trainer.
+     *
+     * @return array{0: int[], 1: int[]} ids of the title options and of the options of the trainer
+     */
+    private function seed_title_and_trainer_matches(): array {
+        global $DB;
+        $bookingid = (int)$DB->get_field('course_modules', 'instance', ['id' => $this->cmid]);
+        $trainer = $this->getDataGenerator()->create_user(['firstname' => 'Maxima', 'lastname' => 'Yoga']);
+        $gen = $this->getDataGenerator()->get_plugin_generator('mod_booking');
+        $bytitle = [];
+        foreach (['Yoga im Park', 'Rooftop Yoga'] as $title) {
+            $option = $gen->create_option(['bookingid' => $bookingid, 'text' => $title, 'maxanswers' => 10, 'type' => 0]);
+            $bytitle[] = (int)$option->id;
+        }
+        $bytrainer = [];
+        foreach (['Code Swap', 'Abendveranstaltung', 'Dummy Option'] as $title) {
+            $option = $gen->create_option(['bookingid' => $bookingid, 'text' => $title, 'maxanswers' => 10, 'type' => 0]);
+            $DB->insert_record('booking_teachers', (object)[
+                'bookingid' => $bookingid,
+                'optionid' => (int)$option->id,
+                'userid' => (int)$trainer->id,
+            ]);
+            $bytrainer[] = (int)$option->id;
+        }
+        sort($bytitle);
+        sort($bytrainer);
+        return [$bytitle, $bytrainer];
+    }
+
+    /**
+     * A query that matches titles and, through the name of a trainer, other options selects the title matches only
+     * (Wunderbyte-GmbH/Wunderbyte-GmbH#2884: "alle Yoga-Veranstaltungen" changed ten options of the trainer Yoga).
+     */
+    public function test_title_matches_win_over_matches_in_other_fields(): void {
+        global $USER;
+        [$bytitle] = $this->seed_title_and_trainer_matches();
+        $skill = new bulk_update_options_skill();
+        $dto = $skill->preflight(
+            ['optionquery' => 'yoga', 'maxanswers' => 25, 'cmid' => $this->cmid],
+            $this->contextid,
+            (int)$USER->id
+        );
+        $this->assertContains((string)$dto->status, ['pass', 'soft_block'], json_encode($dto->issues));
+        $ids = array_map('intval', (array)(((array)$dto->preparedinput)['optionids'] ?? []));
+        sort($ids);
+        $this->assertSame(
+            $bytitle,
+            $ids,
+            'options that match only through the name of their trainer must not become targets beside title matches'
+        );
+    }
+
+    /**
+     * A query that matches no title still selects through other fields, here the name of the trainer.
+     */
+    public function test_matches_only_in_other_fields_stay_selectable(): void {
+        global $USER;
+        [, $bytrainer] = $this->seed_title_and_trainer_matches();
+        $skill = new bulk_update_options_skill();
+        $dto = $skill->preflight(
+            ['optionquery' => 'Maxima', 'maxanswers' => 25, 'cmid' => $this->cmid],
+            $this->contextid,
+            (int)$USER->id
+        );
+        $this->assertContains((string)$dto->status, ['pass', 'soft_block'], json_encode($dto->issues));
+        $ids = array_map('intval', (array)(((array)$dto->preparedinput)['optionids'] ?? []));
+        sort($ids);
+        $this->assertSame($bytrainer, $ids, 'a selection through the trainer has to stay possible when no title matches');
+    }
 }
