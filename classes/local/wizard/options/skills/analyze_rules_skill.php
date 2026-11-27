@@ -267,6 +267,22 @@ class analyze_rules_skill extends booking_skill_base implements skill_trigger_pr
     }
 
     /**
+     * When a rule of days fires: the days before or after its date, and the label of that date field.
+     *
+     * @param int $days the stored number of days, negative for after the date
+     * @param string $datefield key of the date field of the option
+     * @return string
+     */
+    private function timing_of_days_rule(int $days, string $datefield): string {
+        $label = $datefield;
+        if ($datefield !== '' && get_string_manager()->string_exists('ruleoptionfield' . $datefield, 'mod_booking')) {
+            $label = get_string('ruleoptionfield' . $datefield, 'mod_booking');
+        }
+        $timing = $days === 0 ? 'on the date' : abs($days) . ' day(s) ' . ($days < 0 ? 'after' : 'before') . ' the date';
+        return $label !== '' ? $timing . ' "' . $label . '"' : $timing;
+    }
+
+    /**
      * Execute task.
      *
      * @param array $input
@@ -374,13 +390,26 @@ class analyze_rules_skill extends booking_skill_base implements skill_trigger_pr
         $rulelines = [];
         foreach ($filtered as $rule) {
             $status   = !empty($rule['isactive']) ? '[active]' : '[inactive]';
-            $name     = (string)($rule['localizedrulename'] ?? $rule['name'] ?? $rule['rulename'] ?? '');
+            // The name the manager gave the rule comes first, it is what they ask for; the name of the rule type
+            // follows (Wunderbyte-GmbH/Wunderbyte-GmbH#2894: only the type was printed, the same text for every
+            // rule of a type).
+            $ownname  = trim((string)($rule['name'] ?? ''));
+            $type     = (string)($rule['localizedrulename'] ?? $rule['rulename'] ?? '');
+            $name     = $ownname !== '' ? $ownname : $type;
             $scope    = (string)($rule['context_scope'] ?? '');
             $event    = (string)($rule['eventname'] ?? '');
             $cond     = (string)($rule['localizedconditionname'] ?? $rule['conditionname'] ?? '');
             $action   = (string)($rule['localizedactionname'] ?? $rule['actionname'] ?? '');
             $editlink = (string)($rule['editlink'] ?? '');
             $line = "{$status} {$name}";
+            if ($ownname !== '' && $type !== '') {
+                $line .= " | type: {$type}";
+            }
+            // A rule of days fires that many days before its date, a negative number is after it.
+            if (isset($rule['days'])) {
+                $line .= ' | timing: '
+                    . $this->timing_of_days_rule((int)$rule['days'], (string)($rule['datefield'] ?? ''));
+            }
             if ($scope !== '' && $scope !== 'current') {
                 $line .= " [context: {$scope}]";
             }

@@ -902,6 +902,9 @@ class booking_rules_agent_service {
             'localizedactionname'    => $localizedactionname,
             'isactive'               => (int)($record->isactive ?? 0),
             'days'                   => (is_object($json) && isset($json->ruledata->days)) ? (int)$json->ruledata->days : null,
+            // The date field of the option a rule of days counts from; '' when the rule has none.
+            'datefield'              => (is_object($json) && isset($json->ruledata->datefield))
+                ? (string)$json->ruledata->datefield : '',
             // Days after the option end in which a "react on event" rule still applies; null = no limit.
             'aftercompletion'        => ($rulename === 'rule_react_on_event' && !empty($json->ruledata->aftercompletion))
                 ? (int)$json->ruledata->aftercompletion : null,
