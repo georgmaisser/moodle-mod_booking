@@ -1850,6 +1850,15 @@ class create_option_skill extends booking_skill_base implements
         $service = new booking_skill_mutation_execute_service($this->attachments());
         $result = $service->execute(self::TASK_NAME, $preparedinput, $cmid, $userid, $this->support);
         if (is_array($result)) {
+            // The option this step created, declared so that the conversation knows its own work
+            // (Wunderbyte-GmbH/Wunderbyte-GmbH#2886). The engine keeps it in the thread's ledger and sends it nowhere.
+            if (($result['status'] ?? '') === 'executed' && (int)($result['resultid'] ?? 0) > 0) {
+                $result['touched_objects'] = [[
+                    'type' => booking_skill_support::TOUCHED_OPTION_TYPE,
+                    'action' => 'created',
+                    'ids' => [(int)$result['resultid']],
+                ]];
+            }
             $result['debugmessage'] = $this->build_task_debug_message(
                 self::TASK_NAME,
                 $preparedinput,

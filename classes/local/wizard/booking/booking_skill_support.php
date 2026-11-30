@@ -53,6 +53,9 @@ class booking_skill_support {
     /** @var string Thread metadata key for the last preview option ids. */
     private const LAST_PREVIEW_OPTION_IDS_METADATA_KEY = 'lastpreviewoptionids';
 
+    /** @var string How a skill result names a booking option among the objects its step touched. */
+    public const TOUCHED_OPTION_TYPE = 'mod_booking:option';
+
     /**
      * @var string The person reference that means the acting user: the agent engine writes it where the constructor
      * named the requester (#2569, bookingextension_agent requester_reference::MARKER). Kept as a literal so the
@@ -3331,6 +3334,42 @@ class booking_skill_support {
         }
 
         return false;
+    }
+
+    /**
+     * The options of this booking activity that the user's conversation here created.
+     *
+     * Read from the engine's ledger of the thread (what the steps declared as created, see TOUCHED_OPTION_TYPE).
+     * Empty when the engine in use does not keep that yet or when no conversation is found. Only options that
+     * exist in the activity now are returned.
+     *
+     * @param int $cmid
+     * @param int $userid
+     * @return int[]
+     */
+    public static function option_ids_created_in_conversation(int $cmid, int $userid): array {
+        global $DB;
+
+        $memory = self::$enginethreadmemory;
+        if ($cmid <= 0 || $userid <= 0 || $memory === null || !method_exists($memory, 'get_touched_ids')) {
+            return [];
+        }
+        $declared = $memory->get_touched_ids(
+            $userid,
+            self::resolve_contextid_from_cmid($cmid),
+            self::TOUCHED_OPTION_TYPE,
+            'created'
+        );
+        $ids = array_values(array_filter(array_map('intval', (array)($declared['ids'] ?? []))));
+        $cm = get_coursemodule_from_id('booking', $cmid);
+        if (empty($ids) || !$cm) {
+            return [];
+        }
+        [$insql, $params] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
+        $params['bookingid'] = (int)$cm->instance;
+        $records = $DB->get_records_select('booking_options', "id $insql AND bookingid = :bookingid", $params, 'id', 'id');
+
+        return array_map('intval', array_keys($records));
     }
 
     /**

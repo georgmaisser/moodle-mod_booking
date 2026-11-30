@@ -206,6 +206,13 @@ class bulk_update_options_skill extends booking_skill_base implements
                         . 'on its own it means every option of this instance.',
                     'required' => false,
                 ],
+                'scope' => [
+                    'type' => 'string',
+                    'enum' => ['conversation', 'all'],
+                    'description' => 'Only after the system offered this choice for apply_to_all: conversation (the '
+                        . 'options this conversation created) or all. Else leave out.',
+                    'required' => false,
+                ],
                 'outputlang' => [
                     'type' => 'string',
                     'description' => 'Optional language code for task-authored wrapper strings, e.g. de or en.',
@@ -259,7 +266,7 @@ class bulk_update_options_skill extends booking_skill_base implements
      */
     private const BULK_CONTROL_KEYS = [
         'optionids', 'resolvedoptionids', 'optionquery', 'activityquery', 'optionwhen', 'apply_to_all',
-        'optionfield_empty', 'outputlang', 'override',
+        'optionfield_empty', 'outputlang', 'override', 'scope',
     ];
 
     /**
@@ -488,8 +495,47 @@ class bulk_update_options_skill extends booking_skill_base implements
                 $issues[] = $issue;
                 return $this->invalid($issues);
             }
+            // The scope "all" in a conversation that created options here itself (Wunderbyte-GmbH#2886, thread
+            // 12218: four options created, then "bei allen" changed all 193 of the activity). Whether the conversation's
+            // own options or every option is meant is the user's to say, as two values for one field. The condition is
+            // state alone: apply_to_all in the command, the thread's ledger, the options of the activity.
+            if ($applyall && !$hasquery && trim((string)($input['optionfield_empty'] ?? '')) === '') {
+                $own = array_values(array_intersect(
+                    array_map('intval', $matchedids),
+                    booking_skill_support::option_ids_created_in_conversation($cmid, $userid)
+                ));
+                $scope = trim((string)($input['scope'] ?? ''));
+                if (!empty($own) && count($own) < count($matchedids)) {
+                    if ($scope === 'conversation') {
+                        $matchedids = $own;
+                        unset($preparedinput['apply_to_all']);
+                    } else if ($scope !== 'all') {
+                        $counts = (object)['own' => count($own), 'all' => count($matchedids)];
+                        return $this->invalid([[
+                            'code' => 'BULK_SCOPE_CHOICE_REQUIRED',
+                            'severity' => 'needs_clarification',
+                            'message' => $this->localized_string('agent_booking_bulk_update_scope_message', $counts, $lang),
+                            'user_question' => $this->localized_string('agent_booking_bulk_update_scope_question', $counts, $lang),
+                            'field' => 'scope',
+                            'candidates' => [
+                                ['id' => 'conversation', 'label' => $this->localized_string(
+                                    'agent_booking_bulk_update_scope_conversation',
+                                    $counts->own,
+                                    $lang
+                                )],
+                                ['id' => 'all', 'label' => $this->localized_string(
+                                    'agent_booking_bulk_update_scope_all',
+                                    $counts->all,
+                                    $lang
+                                )],
+                            ],
+                        ]]);
+                    }
+                }
+            }
             $preparedinput['optionids'] = array_values(array_map('intval', $matchedids));
         }
+        unset($preparedinput['scope']);
 
         // Bulk mirrors update_option: an entity-managed location is resolved before the card (#2414).
         $entityissue = entity_location::preflight_issue(
