@@ -175,6 +175,7 @@ class option_preview_builder {
         foreach (self::changed_field_rows($input, $lang) as $row) {
             $rows[] = $row;
         }
+        self::push_replaced_trainers($rows, $input, [$optionid], $lang);
         return [
             'title' => self::option_target_title('previewtitle_updateoption', $optionid, $lang),
             'summary' => '',
@@ -198,6 +199,7 @@ class option_preview_builder {
             $trainer = self::resolve_user_names($input['teacherids']);
         }
         self::push_str($rows, 'previewlabel_teacher', $lang, $trainer);
+        self::push_replaced_trainers($rows, $input, [$optionid], $lang);
 
         return [
             'title' => self::option_target_title('previewtitle_updatetrainer', $optionid, $lang),
@@ -252,6 +254,7 @@ class option_preview_builder {
         foreach (self::changed_field_rows($input, $lang) as $row) {
             $rows[] = $row;
         }
+        self::push_replaced_trainers($rows, $input, $optionids, $lang);
 
         return [
             'title' => self::str('previewtitle_bulkupdate', $lang),
@@ -661,6 +664,69 @@ class option_preview_builder {
             $title .= ' (#' . $optionid . ')';
         }
         return $title;
+    }
+
+    /**
+     * A row that names the trainers the target options have now, when the command sets trainers (#2886).
+     *
+     * Setting the trainers of an option replaces the ones it has. The card says so before the user confirms: for one
+     * option with their names, for several with the number of options that have trainers. No row when the command
+     * names no trainer, when no target has one, or when the trainer the command names is the one the option has (by
+     * id, or by the full name or the address the command gives).
+     *
+     * @param array[] $rows
+     * @param array $input Prepared input.
+     * @param mixed $optionids Target options.
+     * @param string $lang
+     * @return void
+     */
+    private static function push_replaced_trainers(array &$rows, array $input, $optionids, string $lang): void {
+        global $DB, $USER;
+        $named = self::text_value($input['teacherquery'] ?? ($input['teacheremail'] ?? null));
+        $isrequester = self::is_truthy($input['teacherquery_is_requester'] ?? null);
+        $staying = self::sanitize_ids($input['teacherids'] ?? null);
+        $optionids = self::sanitize_ids($optionids);
+        if (($named === null && empty($staying) && !$isrequester) || empty($optionids)) {
+            return;
+        }
+        if ($isrequester) {
+            $staying[] = (int)$USER->id;
+        }
+        $named = $named === null ? '' : \core_text::strtolower(trim((string)preg_replace('/\s*👤\s*/u', ' ', $named)));
+
+        [$insql, $params] = $DB->get_in_or_equal($optionids);
+        $current = $DB->get_records_select('booking_teachers', "optionid $insql", $params, 'id', 'id, optionid, userid');
+        $replaced = [];
+        foreach ($current as $record) {
+            $userid = (int)$record->userid;
+            if (in_array($userid, $staying, true)) {
+                continue;
+            }
+            $user = $named === '' ? null : \core_user::get_user($userid);
+            if (
+                $user && in_array($named, [
+                    \core_text::strtolower(fullname($user)),
+                    \core_text::strtolower((string)$user->email),
+                ], true)
+            ) {
+                continue;
+            }
+            $replaced[(int)$record->optionid][] = $userid;
+        }
+        if (empty($replaced)) {
+            return;
+        }
+        if (count($optionids) === 1) {
+            $names = self::resolve_user_names(reset($replaced));
+            $value = $names === null ? null : self::str('previewvalue_teachersreplaced', $lang, $names);
+        } else {
+            $value = self::str(
+                'previewvalue_teachersreplacedcount',
+                $lang,
+                (object)['count' => count($replaced), 'total' => count($optionids)]
+            );
+        }
+        self::push_str($rows, 'previewlabel_currentteachers', $lang, $value);
     }
 
     /**
