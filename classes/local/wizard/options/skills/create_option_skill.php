@@ -176,7 +176,8 @@ class create_option_skill extends booking_skill_base implements
             ],
             'override' => [
                 'type' => 'array',
-                'description' => 'Explicit override tokens for confirmed exceptions (e.g. duplicate_title).',
+                'description' => 'Explicit override tokens for confirmed exceptions (e.g. duplicate_title, '
+                    . 'duplicate_signature).',
                 'required' => false,
             ],
             'outputlang' => [
@@ -918,6 +919,35 @@ class create_option_skill extends booking_skill_base implements
 
         $overrides = self::normalize_overrides(is_array($input['override'] ?? null) ? $input['override'] : []);
 
+        // Duplicate-signature check: same title plus the same time window. It blocks the accidental repeat of a
+        // request even when a duplicate title was confirmed in another turn, so it has a token of its own.
+        // It runs BEFORE the title check and returns alone: same title and same time is one decision and gets one
+        // question (#2885, threads 12774 and 14000: asked one after the other, the second question had no answer the
+        // contract named, and it came again and again). The window is read as the execution reads it, from the list
+        // of sessions as well as from the two fields of the option; a date in the list was not checked before.
+        $allowduplicatesignature = in_array('duplicate_signature', $overrides, true);
+        if (!$allowduplicatesignature) {
+            $signatureid = self::find_option_with_same_signature($cmid, $input);
+            if ($signatureid > 0) {
+                $issues[] = [
+                    'code' => 'DUPLICATE_SIGNATURE_CONFIRM_REQUIRED',
+                    'severity' => 'needs_confirmation',
+                    'message' => $this->localized_string(
+                        'agent_booking_create_option_duplicate_signature_exists',
+                        $signatureid,
+                        $lang
+                    ),
+                    'user_question' => $this->localized_string(
+                        'agent_booking_create_option_duplicate_signature_question',
+                        $signatureid,
+                        $lang
+                    ),
+                    'remedy_options' => ['REUSE_EXISTING_OPTION', 'CONFIRM_CREATE_WITH_DUPLICATE_SIGNATURE'],
+                ];
+                return $this->invalid($issues);
+            }
+        }
+
         // Duplicate-title check. The issues are COLLECTED, not returned early:
         // DUPLICATE_TITLE_* is a prevalidation-confirmable soft block, so it must reach the
         // confirmable() tail below — it keeps the prepared input, which is what lets the
@@ -925,7 +955,8 @@ class create_option_skill extends booking_skill_base implements
         // invalid() dropped the prepared input and every confirm looped on
         // EXECUTION_GUARD_MISSING.
         $duplicatecheck = booking_skill_support::find_existing_options_by_exact_title($cmid, (string)$input['text']);
-        $allowduplicatetitle = in_array('duplicate_title', $overrides, true);
+        // The token of the stricter question covers this one: who confirmed the exact repeat confirmed its title.
+        $allowduplicatetitle = $allowduplicatesignature || in_array('duplicate_title', $overrides, true);
         if (!$allowduplicatetitle && ($duplicatecheck['status'] ?? '') === 'single') {
             $existingid = (int)($duplicatecheck['optionid'] ?? 0);
             $issues[] = [
@@ -955,39 +986,6 @@ class create_option_skill extends booking_skill_base implements
                 ),
                 'remedy_options' => ['CONFIRM_CREATE_WITH_DUPLICATE_TITLE', 'SELECT_EXISTING_OPTION_TO_UPDATE'],
             ];
-        }
-
-        // Duplicate-signature check: same title plus same normalized start/end window.
-        // This blocks accidental follow-up re-creates even when title-duplicate was
-        // previously confirmed in another turn.
-        $allowduplicatesignature = in_array('duplicate_signature', $overrides, true);
-        if (!$allowduplicatesignature) {
-            $cm = get_coursemodule_from_id('booking', $cmid, 0, false, IGNORE_MISSING);
-            $bookingid = (int)($cm->instance ?? 0);
-            $startsig = self::normalize_signature_timestamp($input['coursestarttime'] ?? null);
-            $endsig = self::normalize_signature_timestamp($input['courseendtime'] ?? null);
-
-            if ($bookingid > 0 && $startsig > 0 && $endsig > 0) {
-                global $DB;
-                $existing = $DB->get_record('booking_options', [
-                    'bookingid' => $bookingid,
-                    'text' => (string)$input['text'],
-                    'coursestarttime' => $startsig,
-                    'courseendtime' => $endsig,
-                ], 'id', IGNORE_MISSING);
-
-                if ($existing && !empty($existing->id)) {
-                    $issues[] = [
-                        'code' => 'DUPLICATE_SIGNATURE_CONFIRM_REQUIRED',
-                        'severity' => 'needs_confirmation',
-                        'message' => 'An option with the same title and time window already exists (id=' .
-                            (int)$existing->id . ').',
-                        'user_question' => 'Do you want to create another option with the exact same title and time window?',
-                        'remedy_options' => ['REUSE_EXISTING_OPTION', 'CONFIRM_CREATE_WITH_DUPLICATE_SIGNATURE'],
-                    ];
-                    return $this->invalid($issues);
-                }
-            }
         }
 
         $resolvedtype = self::resolve_requested_option_type($input);
@@ -1707,8 +1705,8 @@ class create_option_skill extends booking_skill_base implements
                     '- Do not ask whether to create or update when the user asks to create a booking possibility.',
                     '- If validation asks for confirmation, do not invent new wording; follow the issue question.',
                     '- To proceed after explicit user confirmation of exceptions, retry with matching override tokens.',
-                    '- Known override tokens in create flow include: duplicate_title, coursestarttime, duration,'
-                        . ' location, address, teacherquery, teacheremail.',
+                    '- Known override tokens in create flow include: duplicate_title, duplicate_signature (same title'
+                        . ' and same time), coursestarttime, duration, location, address, teacherquery, teacheremail.',
                     '- Capacity (maxanswers) is optional: omit it or send 0 for unlimited, never invent a number.',
                     '- Prefer concise clarification questions; avoid technical text in user-facing message.',
                 ],
@@ -1906,21 +1904,36 @@ class create_option_skill extends booking_skill_base implements
     }
 
     /**
-     * Normalize a timestamp-like value to integer signature form.
+     * The option of this booking activity that has the title and the time window of a create command, 0 if none.
      *
-     * @param mixed $value
+     * The window is the start of the first session and the end of the last one, read as the execution reads the
+     * command ({@see booking_skill_support::extract_optiondates()}): from the list of sessions, or from the two
+     * fields of the option when the command has no list.
+     *
+     * @param int $cmid
+     * @param array $input Normalized create input.
      * @return int
      */
-    private static function normalize_signature_timestamp($value): int {
-        if (is_int($value)) {
-            return $value > 0 ? $value : 0;
+    private static function find_option_with_same_signature(int $cmid, array $input): int {
+        global $DB;
+        $dates = booking_skill_support::extract_optiondates($input);
+        if (empty($dates)) {
+            return 0;
         }
-
-        if (is_string($value) && preg_match('/^\d+$/', trim($value))) {
-            $intvalue = (int)trim($value);
-            return $intvalue > 0 ? $intvalue : 0;
+        $cm = get_coursemodule_from_id('booking', $cmid, 0, false, IGNORE_MISSING);
+        $bookingid = (int)($cm->instance ?? 0);
+        if ($bookingid <= 0) {
+            return 0;
         }
-
-        return 0;
+        // The dates come sorted by their start.
+        $start = (int)$dates[0]['coursestarttime'];
+        $end = max(array_map(static fn(array $date): int => (int)$date['courseendtime'], $dates));
+        $existing = $DB->get_records('booking_options', [
+            'bookingid' => $bookingid,
+            'text' => (string)$input['text'],
+            'coursestarttime' => $start,
+            'courseendtime' => $end,
+        ], 'id ASC', 'id', 0, 1);
+        return empty($existing) ? 0 : (int)reset($existing)->id;
     }
 }

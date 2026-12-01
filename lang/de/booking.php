@@ -150,6 +150,8 @@ $string['agent_booking_create_normal_missing_teacher'] = 'Für den normalen Buch
 $string['agent_booking_create_option_confirm_missing_values'] = 'Bitte bestätigen Sie, dass fehlende Werte leer/Standard bleiben dürfen, oder geben Sie Overrides an, um fortzufahren.';
 $string['agent_booking_create_option_duplicate_exists_multiple_question'] = 'Mehrere Optionen mit diesem Titelmuster existieren. Möchten Sie trotzdem eine neue mit demselben Titel erstellen?';
 $string['agent_booking_create_option_duplicate_exists_single_question'] = 'Eine Buchungsoption mit diesem Titel existiert bereits (id={$a}). Möchten Sie eine weitere mit demselben Titel erstellen?';
+$string['agent_booking_create_option_duplicate_signature_exists'] = 'Eine Buchungsoption mit demselben Titel und demselben Zeitraum existiert bereits (id={$a}).';
+$string['agent_booking_create_option_duplicate_signature_question'] = 'Eine Buchungsoption mit demselben Titel und demselben Zeitraum existiert bereits (id={$a}). Möchten Sie trotzdem eine weitere erstellen?';
 $string['agent_booking_create_option_exists_multiple'] = 'Eine oder mehrere Buchungsoptionen mit exakt diesem Titel existieren bereits: {$a}. Möchten Sie stattdessen eine davon aktualisieren?';
 $string['agent_booking_create_option_exists_single'] = 'Eine Buchungsoption mit exakt diesem Titel existiert bereits (id={$a}). Möchten Sie diese Option statt einer Neuanlage aktualisieren?';
 $string['agent_booking_create_option_location_not_found_question'] = 'Wenn dieser Ort nicht aufgelöst werden kann, soll ich ihn anlegen und dann mit der Erstellung der Buchungsoption fortfahren?';
