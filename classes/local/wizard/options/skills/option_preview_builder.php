@@ -53,6 +53,9 @@ class option_preview_builder {
     /** @var int Number of option titles listed by name in a bulk preview. */
     private const MAX_BULK_OPTION_TITLES = 5;
 
+    /** @var int Number of sessions listed with their date on a card. */
+    private const MAX_LISTED_SESSIONS = 5;
+
     /**
      * Render the requested entry ticket design, or the off state.
      *
@@ -993,7 +996,10 @@ class option_preview_builder {
     }
 
     /**
-     * Localized session count for an optiondates array, or null.
+     * The sessions of an optiondates array for the card: how many there are and when they are, or null.
+     *
+     * The dates belong on the card (#2907): with the description of the command as the text of the card, a date that
+     * stands in the list of sessions would otherwise be named nowhere beside the buttons.
      *
      * @param mixed $value
      * @param string $lang
@@ -1009,7 +1015,33 @@ class option_preview_builder {
             // omitting the row — the thread-545 preview looked correct while all dates were gone.
             return self::str('previewvalue_sessions_none', $lang);
         }
-        return self::str('previewvalue_sessions', $lang, count($value));
+        $dates = [];
+        foreach (array_slice($value, 0, self::MAX_LISTED_SESSIONS) as $session) {
+            $start = is_array($session) ? self::to_timestamp($session['coursestarttime'] ?? null) : null;
+            $end = is_array($session) ? self::to_timestamp($session['courseendtime'] ?? null) : null;
+            if ($start === null) {
+                continue;
+            }
+            $text = userdate($start, self::str('strftimedaydatetime', $lang, null, 'langconfig'));
+            if ($end !== null) {
+                // An end on the day of the start is a time; on another day it carries its day.
+                $sameday = userdate($start, '%Y%m%d') === userdate($end, '%Y%m%d');
+                $format = self::str($sameday ? 'strftimetime' : 'strftimedaydatetime', $lang, null, 'langconfig');
+                $text .= ' – ' . userdate($end, $format);
+            }
+            $dates[] = $text;
+        }
+        if (empty($dates)) {
+            return self::str('previewvalue_sessions', $lang, count($value));
+        }
+        if (count($value) > count($dates)) {
+            $dates[] = '…';
+        }
+        return self::str(
+            'previewvalue_sessions_list',
+            $lang,
+            (object)['count' => count($value), 'list' => implode('; ', $dates)]
+        );
     }
 
     /**
