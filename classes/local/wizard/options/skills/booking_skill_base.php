@@ -1832,6 +1832,11 @@ abstract class booking_skill_base extends base_skill {
         if ((string)($result['status'] ?? '') !== 'ambiguity') {
             return $this->option_miss_choices_issue('OPTION_RESOLUTION_FAILED', $cmid, [], $lang);
         }
+        // An option that one word of the request points at is no hit to act on, but the first choice to offer (#2885).
+        if ((string)($result['issue_code'] ?? '') === 'OPTION_WEAK_MATCH') {
+            $weak = array_values(array_filter(array_map('intval', (array)($result['candidateids'] ?? []))));
+            return $this->option_miss_choices_issue('OPTION_RESOLUTION_FAILED', $cmid, $weak, $lang);
+        }
         $hits = array_values(array_filter(array_map(
             static fn(array $row): int => (int)($row['optionid'] ?? 0),
             booking_skill_support::search_option_candidates_for_preview($cmid, $query, 50, $when)

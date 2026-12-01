@@ -1056,12 +1056,23 @@ class booking_skill_support {
     /**
      * Resolve a single option id by query and optional temporal hint.
      *
+     * For a write ($forwrite), an option that only one word of a request of several points at is no hit: the result
+     * is an ambiguity with the code OPTION_WEAK_MATCH and that option in "candidateids", so that the skill offers it
+     * first among its choices (#2885: "die von gestern" found "von" in the title "von Billy", and that option was
+     * changed). A reading skill keeps such a hit.
+     *
      * @param int $cmid
      * @param string $optionquery
      * @param string $when
+     * @param bool $forwrite The caller is about to change the option.
      * @return array
      */
-    public static function resolve_single_option(int $cmid, string $optionquery, string $when = ''): array {
+    public static function resolve_single_option(
+        int $cmid,
+        string $optionquery,
+        string $when = '',
+        bool $forwrite = false
+    ): array {
         global $DB;
 
         $query = self::sanitize_person_lookup_query($optionquery);
@@ -1104,11 +1115,14 @@ class booking_skill_support {
         $found = self::search_option_candidates($cmid, $query, 5, $when);
         $rows = $found['rows'];
         $total = (int)$found['total'];
+        $weak = false;
         if (empty($rows)) {
             // The phrase as a whole matches nothing: its words one by one, the rarest matches first.
             $found = self::search_option_candidates_by_words($cmid, $query, 5, $when);
             $rows = $found['rows'];
             $total = (int)$found['total'];
+            // One word of a request of several is thin ground to change an option on.
+            $weak = (int)($found['words'] ?? 0) === 1;
         }
         if (empty($rows)) {
             return [
@@ -1135,6 +1149,15 @@ class booking_skill_support {
             ];
         }
 
+        if ($weak && $forwrite) {
+            return [
+                'status' => 'ambiguity',
+                'issue_code' => 'OPTION_WEAK_MATCH',
+                'message' => 'One option matched a single word of optionquery "' . $query . '".',
+                'candidateids' => [(int)$rows[0]['optionid']],
+            ];
+        }
+
         return [
             'status' => 'ok',
             'optionid' => (int)$rows[0]['optionid'],
@@ -1144,11 +1167,13 @@ class booking_skill_support {
     /**
      * Options matched by the single words of a query, scored by how selective each matching word is.
      *
+     * "words" tells how many words of the query stand behind the hits (the weakest of them counts).
+     *
      * @param int $cmid
      * @param string $query
      * @param int $limit
      * @param string $when
-     * @return array{rows:array,total:int}
+     * @return array{rows:array,total:int,words?:int}
      */
     private static function search_option_candidates_by_words(int $cmid, string $query, int $limit, string $when): array {
         global $DB;
@@ -1165,6 +1190,7 @@ class booking_skill_support {
 
         $hits = [];
         $scores = [];
+        $support = [];
         foreach (array_slice($words, 0, 8) as $word) {
             // Only a whole word of the title counts ("Abend" in "Pilates am Abend", not "all" in "Metallbau").
             $needle = \core_text::strtolower($word);
@@ -1185,6 +1211,7 @@ class booking_skill_support {
                 $id = (int)$row['optionid'];
                 $hits[$id] = $row;
                 $scores[$id] = ($scores[$id] ?? 0) + $weight;
+                $support[$id] = ($support[$id] ?? 0) + 1;
             }
         }
         if (empty($hits)) {
@@ -1193,13 +1220,15 @@ class booking_skill_support {
 
         $best = max($scores);
         $rows = [];
+        $behind = [];
         foreach ($hits as $id => $row) {
             if (abs($scores[$id] - $best) < 0.000001) {
                 $rows[] = $row;
+                $behind[] = (int)$support[$id];
             }
         }
 
-        return ['rows' => array_slice($rows, 0, $limit), 'total' => count($rows)];
+        return ['rows' => array_slice($rows, 0, $limit), 'total' => count($rows), 'words' => min($behind)];
     }
 
     /**

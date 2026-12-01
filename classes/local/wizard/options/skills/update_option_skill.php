@@ -506,7 +506,8 @@ class update_option_skill extends booking_skill_base implements
                 $result = booking_skill_support::resolve_single_option(
                     $cmid,
                     (string)$input['optionquery'],
-                    (string)($input['optionwhen'] ?? '')
+                    (string)($input['optionwhen'] ?? ''),
+                    true
                 );
                 if ($result['status'] === 'error' || $result['status'] === 'ambiguity') {
                     // L45 UOT-2: choices instead of the resolver's English text naming optionquery/optionid.

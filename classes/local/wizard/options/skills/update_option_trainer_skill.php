@@ -299,7 +299,8 @@ class update_option_trainer_skill extends booking_skill_base implements
             $result = booking_skill_support::resolve_single_option(
                 $cmid,
                 self::scalar_string($preparedinput['optionquery'] ?? ''),
-                self::scalar_string($preparedinput['optionwhen'] ?? '')
+                self::scalar_string($preparedinput['optionwhen'] ?? ''),
+                true
             );
 
             if (($result['status'] ?? '') !== 'ok') {
