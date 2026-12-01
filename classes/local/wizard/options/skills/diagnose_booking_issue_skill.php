@@ -526,6 +526,15 @@ class diagnose_booking_issue_skill extends booking_skill_base implements skill_t
         // Step 6: Build consistency payload — detects mismatches between LLM-supplied and resolved IDs/names.
         $consistency = $this->build_consistency_payload($preparedinput, $diagnosticuserid, $optionid, $optionname);
 
+        // Step 6b: A question about mail: what keeps any mail from the person (no address, the account, the
+        // "no e-mail" setting, bounces) comes before what the rules of this option do, and it is no fact of the
+        // option (Wunderbyte-GmbH#2894: asked in a conversation about an option, the answer was "not booked" for
+        // a person whose account takes no e-mail). Only for the issue missing_email, which the planner sets for
+        // such a question; a diagnosis of another issue or of all checks stays as it is.
+        $personmailblockers = $issuetype === 'missing_email'
+            ? $this->person_mail_blockers($diagnosticuserid, $cmid, $userid)
+            : [];
+
         // Step 7: Build human-readable reason lines tailored to the issue type.
         // - booking_status: reports current enrollment status.
         // - cannot_book:    reports capacity limits and blocking availability conditions.
@@ -538,7 +547,8 @@ class diagnose_booking_issue_skill extends booking_skill_base implements skill_t
             $isselfdiagnosis,
             $outputlang,
             $instancecontext,
-            $notificationrules
+            $notificationrules,
+            $personmailblockers
         );
         $supplementary = $this->build_supplementary_context_lines(
             $isselfdiagnosis,
@@ -563,6 +573,7 @@ class diagnose_booking_issue_skill extends booking_skill_base implements skill_t
             ],
             $outputlang
         );
+        $checklistrows = array_merge($checklistrows, $personmailblockers);
 
         $introk = $isselfdiagnosis
             ? 'agent_booking_diagnose_intro_checked_option'
@@ -767,6 +778,39 @@ class diagnose_booking_issue_skill extends booking_skill_base implements skill_t
     }
 
     /**
+     * What keeps any mail from the person: the failed rows of the person-level notification check.
+     *
+     * A blocker of the account (no or a blocked address, unconfirmed, suspended, "no e-mail" set, bounces) and, for
+     * a site admin, of the site. The rows that found nothing and the row on the limits of the check are left out
+     * (the address stays out of the findings with them). The check keeps its own rule on who may see another
+     * person's notification state; when it does not run, nothing is added.
+     *
+     * @param int $diagnosticuserid
+     * @param int $cmid
+     * @param int $userid
+     * @return array[] Rows of the checklist shape (status, check, finding, url).
+     */
+    private function person_mail_blockers(int $diagnosticuserid, int $cmid, int $userid): array {
+        if (!self::notification_check_available()) {
+            return [];
+        }
+        $classname = self::NOTIFICATION_CHECK_SKILL;
+        $result = (new $classname())->execute(
+            ['userid' => $diagnosticuserid],
+            (int)\context_module::instance($cmid)->id,
+            $userid
+        );
+        if ((string)($result['status'] ?? '') !== 'executed') {
+            return [];
+        }
+
+        return array_values(array_filter(
+            (array)($result['checklist_rows'] ?? []),
+            static fn($row): bool => is_array($row) && (string)($row['status'] ?? '') === 'fail'
+        ));
+    }
+
+    /**
      * The issue to diagnose: the explicit 'issue' field, or '' for every check when none was passed.
      *
      * The question text is not read for it: a word list would cover one language and a few phrasings
@@ -927,6 +971,7 @@ class diagnose_booking_issue_skill extends booking_skill_base implements skill_t
      * @param string $lang
      * @param array $instancecontext Optional instance-level and enrollment context from execute().
      * @param array $notificationrules Per-option booking-rule restriction from option_rules_diagnostics.
+     * @param array $personmailblockers Failed rows of the person-level notification check (a mail question only).
      * @return array
      */
     private function build_reason_lines(
@@ -937,7 +982,8 @@ class diagnose_booking_issue_skill extends booking_skill_base implements skill_t
         bool $isselfdiagnosis,
         string $lang = '',
         array $instancecontext = [],
-        array $notificationrules = []
+        array $notificationrules = [],
+        array $personmailblockers = []
     ): array {
         $reasons = [];
         $userstatus = (string)($optionstats['userstatus'] ?? 'notbooked');
@@ -1112,6 +1158,16 @@ class diagnose_booking_issue_skill extends booking_skill_base implements skill_t
         }
 
         if ($allchecks || $issuetype === 'missing_email') {
+            // What keeps any mail from the person stands before what the rules of the option do (#2894).
+            foreach ($personmailblockers as $row) {
+                $line = $this->localized_string(
+                    'agent_booking_diagnose_reason_person_mail_blocker',
+                    (object)['check' => (string)($row['check'] ?? ''), 'finding' => (string)($row['finding'] ?? '')],
+                    $lang
+                );
+                $reasons[] = !empty($row['url']) ? $line . ' (' . $row['url'] . ')' : $line;
+            }
+
             // Only a rule that reacts to the booking itself would have produced the confirmation
             // mail. Reminders, cancellation notices and evaluation mails are switched off by the
             // same setting, but naming them as the cause would be untrue, so they stay a count.

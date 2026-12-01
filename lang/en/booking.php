@@ -298,6 +298,7 @@ $string['agent_booking_diagnose_reason_option_hidden_from_list_concrete'] = 'Con
 $string['agent_booking_diagnose_reason_option_invisible'] = 'This booking option is set to invisible and is not visible to regular users.';
 $string['agent_booking_diagnose_reason_option_invisible_concrete'] = 'Concrete setting: booking_options.invisible = 1. Admin action: Change the option visibility to "visible" in the booking option settings.';
 $string['agent_booking_diagnose_reason_option_invisible_other'] = 'The selected booking option is set to invisible and is not visible to regular users.';
+$string['agent_booking_diagnose_reason_person_mail_blocker'] = 'Mail delivery is blocked independently of this booking option: {$a->check} - {$a->finding}';
 $string['agent_booking_diagnose_reason_rules_mail_expired'] = 'You booked after the rule(s) that send the booking confirmation had stopped applying on {$a->date}, so no confirmation was sent: {$a->names}.';
 $string['agent_booking_diagnose_reason_rules_mail_expired_concrete'] = 'Concrete setting: in the rule settings, "{$a->setting}" is set to {$a->days} day(s), counted from the end of the booking option ({$a->end}). Admin action: increase the value, or leave the field empty so that the rule keeps applying. A mail that was skipped is not sent later automatically.';
 $string['agent_booking_diagnose_reason_rules_mail_expired_now'] = 'The rule(s) that send the booking confirmation stopped applying on {$a->date}, so a booking made now is not confirmed: {$a->names}.';
