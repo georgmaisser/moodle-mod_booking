@@ -206,6 +206,14 @@ final class wizard_create_option_duplicate_signature_test extends booking_advanc
         $properties = (array)($skill->get_schema()['properties'] ?? []);
         $this->assertStringContainsString('duplicate_signature', (string)($properties['override']['description'] ?? ''));
         $this->assertStringContainsString('duplicate_signature', json_encode($skill->get_contextual_prompt_packs()));
+        // The model takes the token from the list of exceptions a user can confirm (run t27, thread 14425: with the
+        // token named in the two places above but only the entry for the title in this list, it built duplicate_title).
+        $triggers = array_column($skill->get_message_triggers(), 'description', 'id');
+        $this->assertArrayHasKey('mod_booking.force_create_duplicate_signature', $triggers);
+        $this->assertStringContainsString(
+            'duplicate_signature',
+            (string)$triggers['mod_booking.force_create_duplicate_signature']
+        );
     }
 
     /**

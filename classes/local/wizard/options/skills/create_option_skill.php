@@ -296,6 +296,11 @@ class create_option_skill extends booking_skill_base implements
                 'description' => 'User explicitly confirms creating a new option although a duplicate title exists.',
             ],
             [
+                'id' => 'mod_booking.force_create_duplicate_signature',
+                'description' => 'User explicitly confirms creating another option with the same title AND the same time as '
+                    . 'an existing one (override token duplicate_signature, not duplicate_title).',
+            ],
+            [
                 'id' => 'mod_booking.skip_location_specification',
                 'description' => 'User explicitly confirms creating a normal option without location/address.',
             ],
