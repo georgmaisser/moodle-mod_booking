@@ -1057,9 +1057,10 @@ class booking_skill_support {
      * Resolve a single option id by query and optional temporal hint.
      *
      * For a write ($forwrite), an option that only one word of a request of several points at is no hit: the result
-     * is an ambiguity with the code OPTION_WEAK_MATCH and that option in "candidateids", so that the skill offers it
-     * first among its choices (#2885: "die von gestern" found "von" in the title "von Billy", and that option was
-     * changed). A reading skill keeps such a hit.
+     * is a miss with the code OPTION_WEAK_MATCH, and the skill offers the options of the activity as it does for
+     * every miss (#2885: "die von gestern" found "von" in the title "von Billy", and that option was changed). The
+     * option is not put first among the choices: offered first, the model took it again (run t31, thread 14480).
+     * A reading skill keeps such a hit.
      *
      * @param int $cmid
      * @param string $optionquery
@@ -1151,10 +1152,9 @@ class booking_skill_support {
 
         if ($weak && $forwrite) {
             return [
-                'status' => 'ambiguity',
+                'status' => 'error',
                 'issue_code' => 'OPTION_WEAK_MATCH',
-                'message' => 'One option matched a single word of optionquery "' . $query . '".',
-                'candidateids' => [(int)$rows[0]['optionid']],
+                'message' => 'Only a single word of optionquery "' . $query . '" matched an option.',
             ];
         }
 

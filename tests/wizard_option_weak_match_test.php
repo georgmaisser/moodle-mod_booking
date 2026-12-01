@@ -36,9 +36,10 @@ require_once($CFG->dirroot . '/mod/booking/lib.php');
  * option query "die von gestern", no title held that phrase, and the search by single words found "von" in the title
  * of one other option, "von Billy". That option got the new capacity and the new trainer, without a question.
  *
- * For the write skills such a hit is now the first of the choices the skill offers, as it does for a miss. A hit that
- * two words of the request stand behind, a phrase that a title holds and an exact title are taken as before, and so
- * is every hit of a reading skill.
+ * For the write skills such a hit is now a miss: the skill offers the options of the activity. It does not put that
+ * option first (run t31: offered first, the model took it again in one of three conversations). A hit that two words
+ * of the request stand behind, a phrase that a title holds and an exact title are taken as before, and so is every hit
+ * of a reading skill.
  *
  * @package    mod_booking
  * @category   test
@@ -99,9 +100,9 @@ final class wizard_option_weak_match_test extends booking_advanced_testcase {
     public function test_one_word_of_several_is_no_hit_for_a_write(): void {
         $result = booking_skill_support::resolve_single_option($this->cmid, 'die von gestern', '', true);
 
-        $this->assertSame('ambiguity', (string)$result['status'], json_encode($result));
+        $this->assertSame('error', (string)$result['status'], json_encode($result));
         $this->assertSame('OPTION_WEAK_MATCH', (string)($result['issue_code'] ?? ''));
-        $this->assertSame([$this->options['von Billy']], array_map('intval', (array)($result['candidateids'] ?? [])));
+        $this->assertArrayNotHasKey('optionid', $result);
     }
 
     /**
@@ -132,7 +133,7 @@ final class wizard_option_weak_match_test extends booking_advanced_testcase {
     }
 
     /**
-     * update_option does not prepare the change for that option; it offers the options, the thin hit first.
+     * update_option does not prepare the change for that option; it offers the options of the activity.
      */
     public function test_update_option_offers_choices_instead_of_changing_the_option(): void {
         global $USER;
@@ -146,9 +147,11 @@ final class wizard_option_weak_match_test extends booking_advanced_testcase {
         $issue = $this->issues($dto)[0];
         $this->assertSame('OPTION_RESOLUTION_FAILED', (string)$issue['code']);
         $this->assertSame('optionid', (string)($issue['field'] ?? ''));
-        $this->assertSame($this->options['von Billy'], (int)($issue['candidates'][0]['id'] ?? 0), json_encode($issue));
         $ids = array_map(static fn(array $candidate): int => (int)$candidate['id'], (array)$issue['candidates']);
-        $this->assertContains($this->options['Präsentation Agent'], $ids);
+        sort($ids);
+        $expected = array_values($this->options);
+        sort($expected);
+        $this->assertSame($expected, $ids, json_encode($issue));
     }
 
     /**
@@ -165,7 +168,8 @@ final class wizard_option_weak_match_test extends booking_advanced_testcase {
         $this->assertNotContains((string)$dto->status, ['pass', 'soft_block'], json_encode($dto->issues));
         $issue = $this->issues($dto)[0];
         $this->assertSame('OPTION_RESOLUTION_FAILED', (string)$issue['code']);
-        $this->assertSame($this->options['von Billy'], (int)($issue['candidates'][0]['id'] ?? 0), json_encode($issue));
+        $this->assertSame('optionid', (string)($issue['field'] ?? ''));
+        $this->assertCount(4, (array)$issue['candidates'], json_encode($issue));
     }
 
     /**
