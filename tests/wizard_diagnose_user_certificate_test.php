@@ -296,6 +296,10 @@ final class wizard_diagnose_user_certificate_test extends advanced_testcase {
      */
     private function create_cert_template(): int {
         global $DB;
+        // The certificates come from tool_certificate; a site without that plugin has no such table.
+        if (!$DB->get_manager()->table_exists('tool_certificate_templates')) {
+            $this->markTestSkipped('tool_certificate is not installed.');
+        }
         return (int)$DB->insert_record('tool_certificate_templates', (object)[
             'name' => 'Test certificate',
             'contextid' => (int)\context_system::instance()->id,
