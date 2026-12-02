@@ -44,6 +44,22 @@ class create_option_skill extends booking_skill_base implements
     public const TASK_NAME = 'mod_booking.create_option';
 
     /**
+     * A planned step that only assigns the trainer of the option this command creates: the bare name of the trainer
+     * skill or "assign trainer", with nothing after it but "to the (new) option".
+     */
+    public const PLANNED_TRAINER_STEP = '/^\s*(?:(?:mod_booking\.)?update_option_trainer'
+        . '|(?:assign|set|add)\s+(?:the\s+)?(?:trainer|teacher)'
+        . '(?:\s+(?:to|for|of)\s+(?:the|this)\s+(?:new\s+)?(?:booking\s+)?option)?)\s*$/i';
+
+    /**
+     * A planned step that only sets the places of the option this command creates: "set capacity", with nothing after
+     * it but a number and "for the (new) option".
+     */
+    public const PLANNED_CAPACITY_STEP = '/^\s*(?:(?:mod_booking\.)?(?:set|configure)_(?:option_)?capacity'
+        . '|(?:set|configure)\s+(?:the\s+)?(?:capacity|places|seats)(?:\s+to\s+\d+)?'
+        . '(?:\s+(?:to|for|of)\s+(?:the|this)\s+(?:new\s+)?(?:booking\s+)?option)?)\s*$/i';
+
+    /**
      * The module type whose instances this skill (and its create subclasses) targets.
      *
      * @return string
@@ -1862,6 +1878,12 @@ class create_option_skill extends booking_skill_base implements
                     'ids' => [(int)$result['resultid']],
                 ]];
             }
+            // Steps of the plan this command already did (Wunderbyte-GmbH/Wunderbyte-GmbH#2898). A request like "ten
+            // people, I am the trainer" is often planned as three steps although the create command carries the
+            // trainer and the places. The engine skips the planned steps named here; nothing goes into a prompt.
+            if (($result['status'] ?? '') === 'executed') {
+                $result['settles_planned_steps'] = self::planned_steps_settled_by($preparedinput);
+            }
             $result['debugmessage'] = $this->build_task_debug_message(
                 self::TASK_NAME,
                 $preparedinput,
@@ -1876,6 +1898,30 @@ class create_option_skill extends booking_skill_base implements
             'resultid' => null,
             'debugmessage' => $this->build_task_debug_message(self::TASK_NAME, $preparedinput, ['Status: error']),
         ];
+    }
+
+    /**
+     * The patterns of the planned steps a create command already did, by the values it carried.
+     *
+     * @param array $preparedinput The command as it was executed.
+     * @return string[] Patterns over the intent of a planned step; empty when the command set neither.
+     */
+    public static function planned_steps_settled_by(array $preparedinput): array {
+        $patterns = [];
+        $hastrainer = false;
+        foreach (['teacherquery', 'teacheremail', 'teacherids'] as $key) {
+            $value = $preparedinput[$key] ?? null;
+            if (is_array($value) ? !empty($value) : (trim((string)$value) !== '' && !self::is_placeholder_value($value))) {
+                $hastrainer = true;
+            }
+        }
+        if ($hastrainer) {
+            $patterns[] = self::PLANNED_TRAINER_STEP;
+        }
+        if ((int)($preparedinput['maxanswers'] ?? 0) > 0) {
+            $patterns[] = self::PLANNED_CAPACITY_STEP;
+        }
+        return $patterns;
     }
 
     /**
