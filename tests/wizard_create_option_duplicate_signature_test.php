@@ -190,11 +190,16 @@ final class wizard_create_option_duplicate_signature_test extends booking_advanc
         $this->assertSame('soft_block', (string)$dto->status);
         $this->assertSame('Präsentation Agent', (string)((array)$dto->preparedinput)['text']);
 
-        // A list of two sessions that begins at the same moment but ends later is another event as well.
-        $twosessions = $this->preflight($this->command_with_session_list(['optiondates' => [
-            ['coursestarttime' => '2046-12-03T15:30:00', 'courseendtime' => '2046-12-03T16:30:00'],
-            ['coursestarttime' => '2046-12-04T15:30:00', 'courseendtime' => '2046-12-04T16:30:00'],
-        ]]));
+        // A list of two sessions that begins at the same moment but ends later is another event as well. The two
+        // days are one option (all_sessions): without that word the skill first asks whether they are two
+        // options (#2762).
+        $twosessions = $this->preflight($this->command_with_session_list([
+            'optiondates' => [
+                ['coursestarttime' => '2046-12-03T15:30:00', 'courseendtime' => '2046-12-03T16:30:00'],
+                ['coursestarttime' => '2046-12-04T15:30:00', 'courseendtime' => '2046-12-04T16:30:00'],
+            ],
+            'override' => ['all_sessions'],
+        ]));
         $this->assertSame(['DUPLICATE_TITLE_CONFIRM_REQUIRED'], $this->codes($twosessions), json_encode($twosessions->issues));
     }
 

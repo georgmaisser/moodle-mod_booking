@@ -163,7 +163,7 @@ class create_option_skill extends booking_skill_base implements
         if (isset($properties['optiondates'])) {
             // Ticket #2762: n separately bookable events are n options; the sessions list belongs to ONE option.
             $properties['optiondates']['description'] = 'Sessions of THIS one option as {coursestarttime, courseendtime} '
-                . 'pairs (ISO 8601). Separately bookable events are separate options: only this one\'s own date.';
+                . 'pairs (ISO 8601). Numbered or separately bookable events go into separate_options, not here.';
         }
         if (isset($properties['activityquery'])) {
             // The phrase "In this or an earlier message" is constructor RULES 1 (frozen prompts); not repeated here.
@@ -254,10 +254,19 @@ class create_option_skill extends booking_skill_base implements
                 'override', 'outputlang', 'activityquery', 'cmid', 'linkedcoursequery', 'headerimage_token',
             ]);
             $properties = array_intersect_key($properties, $allowed);
+            // Ticket #2762: the events of a series as data of ONE command. {@see self::expand_command_input()}
+            // makes one command per entry before anything is staged. The text stays within the 160 characters the
+            // constructor is shown of a field; what the list does beyond that is code, not wording.
+            $properties['separate_options'] = [
+                'type' => 'array',
+                'description' => 'Events booked one by one or numbered ("X 1" etc.): one entry per event, {text, '
+                    . 'coursestarttime, courseendtime}, text = its own title. No optiondates then.',
+                'required' => false,
+            ];
             // Ticket #2762: the sessions list belongs to ONE option booked once; n separately bookable events are n
             // options, each with its own date (same text as describe_scoped_creation_fields() for the siblings).
             $properties['optiondates']['description'] = 'Sessions of THIS one option as {coursestarttime, courseendtime} '
-                . 'pairs (ISO 8601). Separately bookable events are separate options: only this one\'s own date.';
+                . 'pairs (ISO 8601). Numbered or separately bookable events go into separate_options, not here.';
         }
 
         $schema = [
@@ -273,10 +282,12 @@ class create_option_skill extends booking_skill_base implements
                 . 'update.',
             'is' => 'Options with fixed dates and times; one option per separately bookable event, a series booked once '
                 . 'as one option with several dates.',
-            // Ticket #2762: the selector plans one create step per separately bookable event (planned_steps),
-            // instead of folding n numbered events into the sessions of one option.
-            'when' => 'A series booked once is ONE option, no planned steps. For n events booked one by one (one per '
-                . 'weekday): the first is this step, the others planned steps named with number and date.',
+            // Ticket #2762: n separately bookable events are ONE command that lists them (separate_options). The
+            // engine turns the list into one real queue command per event and shows one card after the other
+            // without asking the model again; planned steps carry an intent only, and every later step then had
+            // to be derived anew (same title again, a date off).
+            'when' => 'A series booked once is ONE option. n events booked one by one (one per weekday) are n options: '
+                . 'still this ONE step and NO planned steps, construction lists the n events.',
             'not' => 'Slots (create_slotbooking_option); self-paced offers (create_selflearning_option); a price category '
                 . '(add_price_category); a course (course.create_course).',
             'readonly' => $this->is_read_only(),
@@ -631,6 +642,147 @@ class create_option_skill extends booking_skill_base implements
     }
 
     /**
+     * The commands a list of separately bookable events stands for (Wunderbyte-GmbH#2762).
+     *
+     * The constructor names the events of a series once, as entries of separate_options. Each entry becomes the
+     * input of a command of its own: the shared values of this command, the entry's title and its one session.
+     * The engine stages these commands in place of this one, so every event has its preflight, its card and its
+     * confirmation, and no later step is derived by the model again. Pure: no DB access.
+     *
+     * @param array $input The input of the command as the constructor wrote it.
+     * @return array[] One input per event; empty when the command lists no events or an entry is incomplete.
+     */
+    public function expand_command_input(array $input): array {
+        if (static::TASK_NAME !== self::TASK_NAME) {
+            return [];
+        }
+        $entries = $input['separate_options'] ?? null;
+        if (!is_array($entries) || empty($entries) || self::separate_options_problem($input) !== '') {
+            return [];
+        }
+        $shared = $input;
+        unset(
+            $shared['separate_options'],
+            $shared['optiondates'],
+            $shared['coursestarttime'],
+            $shared['courseendtime']
+        );
+        $inputs = [];
+        foreach (self::separate_options_entries($input) as $entry) {
+            $one = $shared;
+            $one['text'] = $entry['text'];
+            $one['optiondates'] = [[
+                'coursestarttime' => $entry['coursestarttime'],
+                'courseendtime' => $entry['courseendtime'],
+            ]];
+            $inputs[] = $one;
+        }
+        return $inputs;
+    }
+
+    /**
+     * The commands of a listed series whose option exists already, by their place in the list (#2762).
+     *
+     * "The whole series, Monday to Friday" when three of the five options exist: the three are neither asked
+     * about nor created again; the engine leaves them out and the card names them. An option exists already
+     * when the booking activity of the context has one with the same title and the same time window, the check
+     * of the duplicate question ({@see self::find_option_with_same_signature()}). Nothing is reported outside
+     * a booking activity, for a command that names another activity, or for one that carries the answer to
+     * the duplicate question: there the checks of the single command decide as before.
+     *
+     * @param array[] $inputs The inputs of the commands, in the order of the list.
+     * @param int $contextid Context of the conversation.
+     * @param int $userid Acting user.
+     * @return string[] Index in $inputs => title of the option that exists, as it is written there.
+     */
+    public function listed_commands_already_done(array $inputs, int $contextid, int $userid): array {
+        global $DB;
+        if (static::TASK_NAME !== self::TASK_NAME) {
+            return [];
+        }
+        $cmid = $this->resolve_cmid_from_context_or_cmid($contextid);
+        if ($cmid <= 0) {
+            return [];
+        }
+        $done = [];
+        foreach ($inputs as $index => $input) {
+            if (!is_array($input)) {
+                continue;
+            }
+            $aliases = [];
+            $normalized = self::normalize_create_option_input($input, $aliases);
+            $title = trim((string)($normalized['text'] ?? ''));
+            $overrides = self::normalize_overrides(is_array($normalized['override'] ?? null) ? $normalized['override'] : []);
+            $elsewhere = trim((string)($normalized['activityquery'] ?? '')) !== '' || !empty($normalized['cmid']);
+            if ($title === '' || $elsewhere || in_array('duplicate_signature', $overrides, true)) {
+                continue;
+            }
+            $existingid = self::find_option_with_same_signature($cmid, $normalized);
+            if ($existingid > 0) {
+                $existingtitle = trim((string)$DB->get_field('booking_options', 'text', ['id' => $existingid]));
+                $done[$index] = $existingtitle !== '' ? $existingtitle : $title;
+            }
+        }
+        return $done;
+    }
+
+    /**
+     * What keeps a list of separate events from becoming commands (Wunderbyte-GmbH#2762).
+     *
+     * 'entries': the list is no list, is empty, or an entry lacks title, start or end. 'titles': two entries carry
+     * the same title - options that are booked one by one have to be told apart, and the duplicate check would
+     * stop the second one anyway. '' when the list can be turned into commands. Pure: no DB access.
+     *
+     * @param array $input The input of the command as the constructor wrote it.
+     * @return string '', 'entries' or 'titles'.
+     */
+    private static function separate_options_problem(array $input): string {
+        $entries = $input['separate_options'] ?? null;
+        if (!is_array($entries) || empty($entries)) {
+            return 'entries';
+        }
+        $titles = [];
+        foreach (self::separate_options_entries($input) as $entry) {
+            if ($entry['text'] === '' || $entry['coursestarttime'] === '' || $entry['courseendtime'] === '') {
+                return 'entries';
+            }
+            $titles[\core_text::strtolower($entry['text'])] = true;
+        }
+        return count($titles) < count($entries) ? 'titles' : '';
+    }
+
+    /**
+     * The entries of a list of separate events as {text, coursestarttime, courseendtime} (Wunderbyte-GmbH#2762).
+     *
+     * When no entry carries a title and the command names the series, entry n is "<series> n": options that are
+     * booked one by one have to be told apart, and the confirmation card shows each title before anything is
+     * created. A list in which only some entries lack a title stays as it is (the check then rejects it).
+     *
+     * @param array $input The input of the command as the constructor wrote it.
+     * @return array[] One row per entry, values trimmed, '' where a value is missing.
+     */
+    private static function separate_options_entries(array $input): array {
+        $rows = [];
+        $untitled = 0;
+        foreach ((array)($input['separate_options'] ?? []) as $entry) {
+            $row = [
+                'text' => is_array($entry) ? trim((string)($entry['text'] ?? '')) : '',
+                'coursestarttime' => is_array($entry) ? trim((string)($entry['coursestarttime'] ?? '')) : '',
+                'courseendtime' => is_array($entry) ? trim((string)($entry['courseendtime'] ?? '')) : '',
+            ];
+            $untitled += $row['text'] === '' ? 1 : 0;
+            $rows[] = $row;
+        }
+        $series = trim((string)($input['text'] ?? ''));
+        if ($series !== '' && !empty($rows) && $untitled === count($rows)) {
+            foreach ($rows as $i => $row) {
+                $rows[$i]['text'] = $series . ' ' . ($i + 1);
+            }
+        }
+        return $rows;
+    }
+
+    /**
      * Structural validation - pure, no DB access.
      *
      * Checks that the required 'text' (title) field is present.
@@ -639,6 +791,27 @@ class create_option_skill extends booking_skill_base implements
      * @return array{valid:bool,errors:array<int,string>,repair?:array<int,string>,observation_full?:string}
      */
     public function check_structure(array $input): array {
+        // A list of separate events is turned into one command per event before staging; one that is still here
+        // had an entry without title or start (Wunderbyte-GmbH#2762).
+        if (array_key_exists('separate_options', $input)) {
+            $problem = self::separate_options_problem($input);
+            if ($problem === 'titles') {
+                return [
+                    'valid' => false,
+                    'errors' => ['separate_options: several entries carry the same title; every separately bookable '
+                        . 'event needs its own.'],
+                    'repair' => ['Keep separate_options and give each entry its own text: continue the user\'s '
+                        . 'numbering ("X 1", "X 2", ...; "X 1 to 5" means X 1, X 2, X 3, X 4, X 5). Only '
+                        . 'where the user uses no numbers at all, add the weekday to the title.'],
+                ];
+            }
+            return [
+                'valid' => false,
+                'errors' => ['separate_options: every entry needs text, coursestarttime and courseendtime.'],
+                'repair' => ['Keep separate_options: one entry per event, each with text (its own title), '
+                    . 'coursestarttime and courseendtime. Do not move the events into optiondates.'],
+            ];
+        }
         $rawinput = $input;
         $appliedaliases = [];
         $input = self::normalize_create_option_input($input, $appliedaliases);
@@ -1027,6 +1200,14 @@ class create_option_skill extends booking_skill_base implements
             $input['optiondates'] = [$ownsession];
         }
         $choice = $this->plan_step_sessions_choice($input, $overrides, $lang);
+        if ($choice !== null) {
+            return $this->invalid([$choice]);
+        }
+        // Ticket #2762: "numbered X 1 etc., every working day" came as ONE option with five sessions, titled
+        // "X 1" or just "X", when the user had not also said that each event is booked on its own. Sessions
+        // on several days can be one option or one option each, and no value of the command says which: the
+        // user picks (Chris, 03.12.2026: ask whenever it is needed).
+        $choice = $this->separate_days_choice($input, $overrides, $lang);
         if ($choice !== null) {
             return $this->invalid([$choice]);
         }
@@ -1633,6 +1814,65 @@ class create_option_skill extends booking_skill_base implements
     }
 
     /**
+     * One option or one per session, as a choice, for a new option with sessions on several days (#2762).
+     *
+     * Structural check only: the input has at least two sessions and each lies on a day of its own. The
+     * override all_sessions (one option with all of them) and a list of separate events (separate_options,
+     * which never reaches this point) are the two answers; nothing is asked for a single session or for two
+     * sessions on one day.
+     *
+     * @param array $input Normalized input.
+     * @param string[] $overrides Normalized override tokens.
+     * @param string $lang Output language.
+     * @return array|null The clarification issue with candidates, or null.
+     */
+    private function separate_days_choice(array $input, array $overrides, string $lang): ?array {
+        if (static::TASK_NAME !== self::TASK_NAME || in_array('all_sessions', $overrides, true)) {
+            return null;
+        }
+        $title = trim((string)($input['text'] ?? ''));
+        $sessions = isset($input['optiondates']) && is_array($input['optiondates']) ? array_values($input['optiondates']) : [];
+        if (count($sessions) < 2) {
+            return null;
+        }
+        $days = [];
+        foreach ($sessions as $session) {
+            $start = is_array($session) ? strtotime(trim((string)($session['coursestarttime'] ?? ''))) : false;
+            if ($start === false) {
+                return null;
+            }
+            $days[date('Y-m-d', $start)] = true;
+        }
+        if (count($days) !== count($sessions)) {
+            return null;
+        }
+        $a = (object)['title' => $title, 'count' => count($sessions)];
+        $question = $this->localized_string('agent_booking_create_option_numbered_series_question', $a, $lang);
+        return [
+            'code'          => 'OPTIONDATES_SEPARATE_OR_ONE_CHOICE',
+            'severity'      => 'needs_clarification',
+            'message'       => $question,
+            'user_question' => $question,
+            'field'         => 'optiondates',
+            'candidates'    => [
+                [
+                    'id' => 'separate_options',
+                    'label' => $this->localized_string('agent_booking_create_option_numbered_series_separate', $a, $lang),
+                ],
+                [
+                    'id' => 'all_sessions',
+                    'label' => $this->localized_string('agent_booking_create_option_plan_step_all_sessions', null, $lang),
+                ],
+            ],
+            // Planner-only repair channel (F3): how to apply the choice to the canonical fields.
+            'repair'        => 'The command carries ' . $a->count . ' sessions on different days. Separately '
+                . 'bookable events: list them in separate_options, each with its own title in text (numbered if '
+                . 'the user numbers them), and no optiondates. One option booked once: keep optiondates and add '
+                . '"all_sessions" to override.',
+        ];
+    }
+
+    /**
      * Normalize override tokens to lowercase, trimmed strings.
      *
      * @param array $overrides
@@ -1979,12 +2219,20 @@ class create_option_skill extends booking_skill_base implements
         // The dates come sorted by their start.
         $start = (int)$dates[0]['coursestarttime'];
         $end = max(array_map(static fn(array $date): int => (int)$date['courseendtime'], $dates));
+        // The title is compared without regard to case, like the title check beside this one
+        // ({@see booking_skill_support::find_existing_options_by_exact_title()}): "ki in moodle 1" at the time of
+        // "KI in Moodle 1" is the same event (rows B7-c of the Praxissuite, 03.12.2026).
+        $title = \core_text::strtolower(trim((string)$input['text']));
         $existing = $DB->get_records('booking_options', [
             'bookingid' => $bookingid,
-            'text' => (string)$input['text'],
             'coursestarttime' => $start,
             'courseendtime' => $end,
-        ], 'id ASC', 'id', 0, 1);
-        return empty($existing) ? 0 : (int)reset($existing)->id;
+        ], 'id ASC', 'id, text');
+        foreach ($existing as $option) {
+            if (\core_text::strtolower(trim((string)$option->text)) === $title) {
+                return (int)$option->id;
+            }
+        }
+        return 0;
     }
 }
