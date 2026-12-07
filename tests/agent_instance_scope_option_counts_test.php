@@ -19,6 +19,7 @@ namespace mod_booking;
 use context_course;
 use context_system;
 use mod_booking\tests\booking_advanced_testcase;
+use mod_booking\local\wizard\options\skills\diagnose_booking_issue_skill;
 use mod_booking\local\wizard\options\skills\search_options_skill;
 
 defined('MOODLE_INTERNAL') || die();
@@ -131,6 +132,60 @@ final class agent_instance_scope_option_counts_test extends booking_advanced_tes
         );
     }
 
+
+    /**
+     * The question for the activity carries the choice in a structured form: the field the answer belongs to and
+     * every accessible activity with its cmid and its name as the user reads it. With it the engine writes the
+     * user's answer into the command it kept instead of having the command built again (Praxissuite rows D4-b and
+     * D3-a, 2026-12-07: the rebuilt command had lost the search word).
+     */
+    public function test_the_question_carries_the_activities_as_a_choice(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $alpha = $this->make_instance('Alpha & Omega booking', 1);
+        $beta = $this->make_instance('Beta booking', 0);
+
+        $issues = $this->scope_issues(new search_options_skill(), ['query' => 'Yoga']);
+
+        $this->assertCount(1, $issues);
+        $this->assertSame('RECOVERABLE_INPUT_ERROR', (string)$issues[0]['code']);
+        $choice = (array)($issues[0]['user_choice'] ?? []);
+        $this->assertSame('cmid', (string)($choice['field'] ?? ''));
+        $values = array_column((array)($choice['options'] ?? []), 'value', 'label');
+        $this->assertSame((int)$alpha->cmid, $values['Alpha & Omega booking'] ?? null, 'the name is plain text, no entity');
+        $this->assertSame((int)$beta->cmid, $values['Beta booking'] ?? null);
+        $this->assertCount(2, $values, 'every accessible activity, also beyond the ten the text shows');
+    }
+
+    /**
+     * A skill whose schema has no `cmid` offers no such choice: the engine could not write the answer anywhere.
+     */
+    public function test_a_skill_without_cmid_offers_no_choice(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $this->make_instance('Alpha booking', 1);
+
+        $issues = $this->scope_issues(new diagnose_booking_issue_skill(), []);
+
+        $this->assertNotEmpty($issues);
+        foreach ($issues as $issue) {
+            $this->assertArrayNotHasKey('user_choice', $issue);
+        }
+    }
+
+    /**
+     * The preflight issues of a skill that is called from the system context without a target.
+     *
+     * @param \mod_booking\local\wizard\options\skills\booking_skill_base $skill
+     * @param array $input
+     * @return array[]
+     */
+    private function scope_issues($skill, array $input): array {
+        $result = $skill->preflight($input, (int)context_system::instance()->id, (int)get_admin()->id);
+        return array_values(array_filter((array)$result->issues, 'is_array'));
+    }
 
     /**
      * The same list reaches the preview pane: every activity, linked, with cmid and count.

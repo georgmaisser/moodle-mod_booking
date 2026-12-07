@@ -1108,13 +1108,18 @@ abstract class booking_skill_base extends base_skill {
         // user who can access no booking activity at all.
         [$instances, $heading] = $this->instance_candidates_for_context($contextid);
         if (!empty($instances)) {
-            return $this->invalid([[
+            $issue = [
                 'code' => 'RECOVERABLE_INPUT_ERROR',
                 'severity' => 'needs_clarification',
                 'message' => self::build_instance_candidates_message($instances, $heading),
                 'repair' => 'No target booking activity. Retry with the cmid (or activityquery) of one of the '
                     . 'listed activities when the user names it; otherwise ask which one to use.',
-            ]]);
+            ];
+            $choice = $this->activity_choice($instances);
+            if ($choice !== null) {
+                $issue['user_choice'] = $choice;
+            }
+            return $this->invalid([$issue]);
         }
 
         return $this->invalid([[
@@ -1122,6 +1127,31 @@ abstract class booking_skill_base extends base_skill {
             'severity' => 'needs_clarification',
             'message' => get_string('agent_booking_no_instance_in_scope', 'booking'),
         ]]);
+    }
+
+    /**
+     * The offered booking activities as a choice the user makes.
+     *
+     * With it the engine keeps the command this question is about and writes the activity the user names into
+     * `cmid` itself; the next turn does not build the command again (Praxissuite rows D4-b and D3-a, 2026-12-07:
+     * the rebuilt command had the activity and had lost the search word). Only for a skill whose schema has `cmid`.
+     *
+     * @param array[] $instances Entries of {@see self::list_accessible_booking_instances()}, all of them.
+     * @return array{field: string, options: array[]}|null
+     */
+    private function activity_choice(array $instances): ?array {
+        if (empty($this->fields_in_schema(['cmid']))) {
+            return null;
+        }
+        $options = [];
+        foreach ($instances as $instance) {
+            $options[] = [
+                'value' => (int)$instance['cmid'],
+                // The name as the user reads and types it, not as HTML.
+                'label' => html_entity_decode((string)$instance['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            ];
+        }
+        return ['field' => 'cmid', 'options' => $options];
     }
 
     /**
