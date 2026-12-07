@@ -20,6 +20,7 @@ use mod_booking\local\wizard\booking\booking_skill_support;
 use mod_booking\local\wizard\engine\skill_risk_class;
 use mod_booking\local\waitinglist\waitinglist_sync_status;
 use mod_booking\local\wizard\engine\skill_trigger_provider_interface;
+use mod_booking\local\wizard\engine\target_selector;
 
 /**
  * Task definition for booking.diagnose_waitinglist.
@@ -34,8 +35,20 @@ use mod_booking\local\wizard\engine\skill_trigger_provider_interface;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class diagnose_waitinglist_skill extends booking_skill_base implements skill_trigger_provider_interface {
+    // Cross-context targeting, as in the other skills of the diagnose family: the named option (optionid or
+    // optionquery) pins the booking activity the diagnosis runs in, so the skill also answers from the dashboard,
+    // a course page or the system context. The skill reads no person's data, so its gate for an activity the
+    // user is not in is the right to manage that activity (get_target_selector() below), per the trait's
+    // opt-in safety rule.
+    use option_targeted_skill {
+        get_target_selector as protected option_target_selector;
+    }
+
     /** Task name constant. */
     public const TASK_NAME = 'mod_booking.diagnose_waitinglist';
+
+    /** The right a user needs in the activity of a named option to have the diagnosis run there from elsewhere. */
+    private const TARGET_CAPABILITY = 'mod/booking:updatebooking';
 
     /** Map from an explain() issue code to its localized reason string identifier. */
     private const ISSUE_STRING_MAP = [
@@ -55,6 +68,31 @@ class diagnose_waitinglist_skill extends booking_skill_base implements skill_tri
      */
     public function __construct() {
         parent::__construct(true, skill_risk_class::R0);
+    }
+
+    /**
+     * The booking activity of the named option, for a user who may manage that activity.
+     *
+     * Without that right nothing is pinned and the skill runs on the page the user is on, as it did before it
+     * could be aimed at an option from elsewhere: asked from the dashboard it answered with the list of all
+     * booking activities although the title named one option of the site (Praxissuite row D3-d).
+     *
+     * @param array $input The command input (optionid or optionquery).
+     * @return target_selector|null The activity of the option, or null to stay on the page the user is on.
+     */
+    public function get_target_selector(array $input): ?target_selector {
+        global $USER;
+
+        $selector = $this->option_target_selector($input);
+        $cmid = $selector instanceof target_selector ? (int)$selector->id() : 0;
+        if ($cmid <= 0) {
+            return null;
+        }
+        $context = \context_module::instance($cmid, IGNORE_MISSING);
+        if (!$context || !has_capability(self::TARGET_CAPABILITY, $context, (int)$USER->id)) {
+            return null;
+        }
+        return $selector;
     }
 
     /**

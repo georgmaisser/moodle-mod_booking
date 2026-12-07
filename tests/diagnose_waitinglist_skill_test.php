@@ -327,6 +327,41 @@ final class diagnose_waitinglist_skill_test extends advanced_testcase {
     }
 
     /**
+     * From a page that is no booking activity (dashboard, course, system) the engine asks the skill which activity
+     * a named option lives in. A user who may manage that activity gets it pinned, so the diagnosis runs there.
+     * Without this the skill answered a question from the dashboard with the list of all booking activities
+     * (Praxissuite row D3-d).
+     */
+    public function test_named_option_pins_its_activity_for_a_user_who_manages_it(): void {
+        [$contextid, $cmid, $optionid] = $this->seed(['text' => 'Medienkompetenz Warteliste Einzelfall']);
+        $skill = new diagnose_waitinglist_skill();
+
+        $this->assertTrue($skill->supports_target_context());
+        $selector = $skill->get_target_selector(['optionquery' => 'medienkompetenz warteliste einzelfall']);
+        $this->assertNotNull($selector, 'a unique title must pin the activity for a user who manages it');
+        $this->assertSame($cmid, (int)$selector->id());
+        $selector = $skill->get_target_selector(['optionid' => $optionid]);
+        $this->assertNotNull($selector, 'an option id must pin the activity for a user who manages it');
+        $this->assertSame($cmid, (int)$selector->id());
+    }
+
+    /**
+     * The same question from a user who may not manage the activity pins nothing: the skill stays on the page the
+     * user is on, as before, and reads no waiting list of an activity the user only knows an option of.
+     */
+    public function test_named_option_pins_nothing_for_a_user_who_does_not_manage_the_activity(): void {
+        [$contextid, $cmid, $optionid] = $this->seed(['text' => 'Medienkompetenz Warteliste Einzelfall']);
+        $student = $this->getDataGenerator()->create_user();
+        $cm = get_coursemodule_from_id('booking', $cmid, 0, false, MUST_EXIST);
+        $this->getDataGenerator()->enrol_user($student->id, $cm->course, 'student');
+        $this->setUser($student);
+        $skill = new diagnose_waitinglist_skill();
+
+        $this->assertNull($skill->get_target_selector(['optionquery' => 'medienkompetenz warteliste einzelfall']));
+        $this->assertNull($skill->get_target_selector(['optionid' => $optionid]));
+    }
+
+    /**
      * An unresolvable option returns an error rather than fataling.
      */
     public function test_unresolvable_option_returns_error(): void {
