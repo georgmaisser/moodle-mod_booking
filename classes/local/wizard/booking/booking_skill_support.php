@@ -599,7 +599,8 @@ class booking_skill_support {
     /**
      * Parse a date-time value to a UNIX timestamp.
      *
-     * Accepts either ISO 8601 strings or Unix timestamps.
+     * Accepts ISO 8601 strings, Unix timestamps and a weekday of a named week
+     * ({@see self::resolve_week_and_weekday()}).
      *
      * @param  mixed $value
      * @return int|false  UNIX timestamp or false on failure.
@@ -626,15 +627,11 @@ class booking_skill_support {
             return false;
         }
 
-        $timezonename = (string)(get_config('core', 'timezone') ?? '');
-        if ($timezonename === '' || $timezonename === '99') {
-            $timezonename = date_default_timezone_get();
-        }
+        $tz = self::datetime_timezone();
 
-        try {
-            $tz = new \DateTimeZone($timezonename);
-        } catch (\Throwable $e) {
-            $tz = new \DateTimeZone(date_default_timezone_get());
+        $weekday = self::resolve_week_and_weekday($value, $tz);
+        if ($weekday !== null) {
+            return $weekday;
         }
 
         try {
@@ -644,6 +641,100 @@ class booking_skill_support {
         } catch (\Throwable $e) {
             return false;
         }
+    }
+
+    /**
+     * The timezone date-time values of a command are read in.
+     *
+     * @return \DateTimeZone
+     */
+    private static function datetime_timezone(): \DateTimeZone {
+        $timezonename = (string)(get_config('core', 'timezone') ?? '');
+        if ($timezonename === '' || $timezonename === '99') {
+            $timezonename = date_default_timezone_get();
+        }
+        try {
+            return new \DateTimeZone($timezonename);
+        } catch (\Throwable $e) {
+            return new \DateTimeZone(date_default_timezone_get());
+        }
+    }
+
+    /**
+     * Write every weekday of a named week in a command input as its calendar date (#2252).
+     *
+     * A command is confirmed after it was built, sometimes on another day. "next/mon" read again at that moment
+     * could be another Monday than the one the card showed. So the form is resolved once, before the command is
+     * checked and staged: the card, the duplicate check and the execution all see the same ISO 8601 value.
+     * Pure apart from the clock.
+     *
+     * @param array $input The input of a command as the constructor wrote it.
+     * @return array The input with those values written as "Y-m-d\TH:i:s" in the site's timezone.
+     */
+    public static function freeze_week_and_weekday(array $input): array {
+        $tz = self::datetime_timezone();
+        $freeze = static function ($value) use ($tz) {
+            if (!is_string($value)) {
+                return $value;
+            }
+            $ts = self::resolve_week_and_weekday($value, $tz);
+            return $ts === null ? $value : (new \DateTimeImmutable('@' . $ts))->setTimezone($tz)->format('Y-m-d\TH:i:s');
+        };
+        foreach (['coursestarttime', 'courseendtime', 'bookingopeningtime', 'bookingclosingtime'] as $field) {
+            if (array_key_exists($field, $input)) {
+                $input[$field] = $freeze($input[$field]);
+            }
+        }
+        foreach (['optiondates', 'separate_options'] as $list) {
+            if (!isset($input[$list]) || !is_array($input[$list])) {
+                continue;
+            }
+            foreach ($input[$list] as $i => $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                foreach (['coursestarttime', 'courseendtime'] as $field) {
+                    if (array_key_exists($field, $item)) {
+                        $input[$list][$i][$field] = $freeze($item[$field]);
+                    }
+                }
+            }
+        }
+        return $input;
+    }
+
+    /**
+     * Resolve a weekday of a named week to a UNIX timestamp (Wunderbyte-GmbH/Wunderbyte-GmbH#2252).
+     *
+     * "Next week on every working day from 10 to 12": the model reads the request right and then has to find out
+     * which calendar date the Monday of next week is. Counted over 428 stored constructions of that request, 91
+     * were dated wrong, mostly shifted by one day, and how often depended on the weekday the request was sent
+     * (Thursday 4 %, Friday 76 %). So the constructor writes what the user said, "<week>/<weekday> T<HH:MM[:SS]>"
+     * with week = this | next | after-next and weekday = mon ... sun (e.g. "next/mon T10:00:00"), and the
+     * calendar is computed here. Weeks start on Monday; "this" is the week of the current day in $tz.
+     *
+     * @param string $value The value as the constructor wrote it.
+     * @param \DateTimeZone $tz Timezone the week and the clock time are meant in.
+     * @return int|null UNIX timestamp, or null when the value is not of this form.
+     */
+    public static function resolve_week_and_weekday(string $value, \DateTimeZone $tz): ?int {
+        $pattern = '~^(this|next|after-next)\s*/\s*(mon|tue|wed|thu|fri|sat|sun)[a-z]*\s*T?\s*'
+            . '(\d{1,2}):(\d{2})(?::(\d{2}))?$~i';
+        if (!preg_match($pattern, trim($value), $m)) {
+            return null;
+        }
+        $hour = (int)$m[3];
+        $minute = (int)$m[4];
+        $second = (int)($m[5] ?? 0);
+        if ($hour > 23 || $minute > 59 || $second > 59) {
+            return null;
+        }
+        $weeks = ['this' => 0, 'next' => 1, 'after-next' => 2][strtolower($m[1])];
+        $day = (int)array_search(strtolower($m[2]), ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], true);
+        $now = \core\di::get(\core\clock::class)->now()->setTimezone($tz);
+        // The Monday of the current week: on a Monday the day itself, on a Sunday six days back.
+        $monday = $now->setTime(0, 0)->modify('-' . ((int)$now->format('N') - 1) . ' days');
+        return $monday->modify('+' . (7 * $weeks + $day) . ' days')->setTime($hour, $minute, $second)->getTimestamp();
     }
 
     /**

@@ -649,6 +649,9 @@ class create_option_skill extends booking_skill_base implements
      * The engine stages these commands in place of this one, so every event has its preflight, its card and its
      * confirmation, and no later step is derived by the model again. Pure: no DB access.
      *
+     * A weekday of a named week ("next/mon T10:00:00", #2252) is written as its calendar date on the way, also for
+     * a command without a list: the answer is then that one command with the date fixed.
+     *
      * @param array $input The input of the command as the constructor wrote it.
      * @return array[] One input per event; empty when the command lists no events or an entry is incomplete.
      */
@@ -656,10 +659,17 @@ class create_option_skill extends booking_skill_base implements
         if (static::TASK_NAME !== self::TASK_NAME) {
             return [];
         }
+        if (!array_key_exists('separate_options', $input)) {
+            // A single event dated as a weekday of a named week (#2252): the date is fixed now, so that the card
+            // shows it and a confirmation on a later day creates what the card showed.
+            $frozen = booking_skill_support::freeze_week_and_weekday($input);
+            return $frozen === $input ? [] : [$frozen];
+        }
         $entries = $input['separate_options'] ?? null;
         if (!is_array($entries) || empty($entries) || self::separate_options_problem($input) !== '') {
             return [];
         }
+        $input = booking_skill_support::freeze_week_and_weekday($input);
         $shared = $input;
         unset(
             $shared['separate_options'],
@@ -1747,7 +1757,9 @@ class create_option_skill extends booking_skill_base implements
         $bystart = [];
         $days = [];
         foreach ($sessions as $session) {
-            $start = is_array($session) ? strtotime(trim((string)($session['coursestarttime'] ?? ''))) : false;
+            $start = is_array($session)
+                ? booking_skill_support::parse_datetime(trim((string)($session['coursestarttime'] ?? '')))
+                : false;
             if ($start === false || isset($bystart[$start])) {
                 return null;
             }
@@ -1837,7 +1849,9 @@ class create_option_skill extends booking_skill_base implements
         }
         $days = [];
         foreach ($sessions as $session) {
-            $start = is_array($session) ? strtotime(trim((string)($session['coursestarttime'] ?? ''))) : false;
+            $start = is_array($session)
+                ? booking_skill_support::parse_datetime(trim((string)($session['coursestarttime'] ?? '')))
+                : false;
             if ($start === false) {
                 return null;
             }
@@ -1947,7 +1961,14 @@ class create_option_skill extends booking_skill_base implements
                 ],
                 'guidance' => [
                     '- For mutating intent, prepare booking.create_option and use confirmation_request first.',
-                    '- Resolve relative date phrases (e.g. "next Thursday") against now_iso and the timezone',
+                    // Ticket #2252: the calendar of a weekday in a named week is computed in code
+                    // (booking_skill_support::resolve_week_and_weekday()); the model only writes what the user said.
+                    '- A weekday of a named week ("next week on Monday", "next week on every working day",',
+                    '  "this Friday"): do not calculate the date. Write the date-time value as',
+                    '  <week>/<weekday> T<HH:MM:SS> with week = this | next | after-next and weekday = mon | tue |',
+                    '  wed | thu | fri | sat | sun, e.g. "next/mon T10:00:00". The system resolves it to the',
+                    '  calendar date and the card shows it.',
+                    '- Other relative date phrases (e.g. "tomorrow") are resolved against now_iso and the timezone',
                     '  from the runtime context; state the resolved date as ISO (YYYY-MM-DD, weekday) in your',
                     '  message and keep it consistent with the timestamps you send.',
                     '- booking.create_option always creates options as invisible.',
@@ -2039,11 +2060,14 @@ class create_option_skill extends booking_skill_base implements
                 'id' => 'mod_booking.datetime',
                 'triggers' => ['date', 'time', 'datetime', 'tomorrow', 'today', 'next', 'this week', 'next week'],
                 'guidance' => [
-                    '- Resolve relative dates against current Moodle timezone and current datetime from system prompt.',
-                    '- Prefer ISO 8601 for date/time fields in command input.',
+                    '- A weekday of a named week is written as <week>/<weekday> T<HH:MM:SS> (e.g. "next/mon T10:00:00"), '
+                        . 'never as a date you calculated.',
+                    '- Other relative dates: resolve them against current Moodle timezone and current datetime from '
+                        . 'system prompt.',
+                    '- Calendar dates: ISO 8601 in command input.',
                     '- Never use old hardcoded timestamps from examples.',
                     '- For recurring series phrased as "next week" without explicit weekday constraints, '
-                        . 'default to Monday-Friday (5 occurrences).',
+                        . 'default to Monday-Friday (5 occurrences): next/mon to next/fri.',
                     '- If a resolved date appears in the past and user did not ask for past dates, ask clarification.',
                 ],
             ],
