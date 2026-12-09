@@ -2190,6 +2190,46 @@ class booking_skill_support {
     }
 
     /**
+     * Split a list of persons: by comma, and a part that is no person itself by its "and".
+     *
+     * "Buche Nele Ried und Mats Berg in ...": the constructor is told to pass the persons as the user wrote them
+     * and wrote "Nele Ried und Mats Berg" into one query; the skill answered that no user matches it
+     * (Praxissuite P1-2, run t64, thread 17501). A part of the comma list that is a person as it stands, or that
+     * several users match, is left alone. Otherwise it is split at "und", "and", "sowie", "&", "+" or ";" when at
+     * least one of the pieces is a person, so the answer names the piece that is not.
+     *
+     * @param string $raw
+     * @return string[]
+     */
+    private static function split_person_list(string $raw): array {
+        $known = static function (string $query): bool {
+            if (preg_match('/^\d+$/', $query)) {
+                return true;
+            }
+            $status = (string)(self::resolve_single_user($query)['status'] ?? '');
+            return $status === 'ok' || $status === 'ambiguity';
+        };
+        $persons = [];
+        foreach (self::split_query_list($raw) as $part) {
+            $pieces = preg_split('/\s+(?:und|and|sowie|&|\+)\s+|\s*;\s*/iu', $part, -1, PREG_SPLIT_NO_EMPTY);
+            $pieces = array_values(array_filter(
+                array_map('trim', (array)$pieces),
+                static fn(string $p): bool => $p !== ''
+            ));
+            if (count($pieces) < 2 || $known($part)) {
+                $persons[] = $part;
+                continue;
+            }
+            if (empty(array_filter($pieces, $known))) {
+                $persons[] = $part;
+                continue;
+            }
+            array_push($persons, ...$pieces);
+        }
+        return $persons;
+    }
+
+    /**
      * Resolve cohort queries to cohort ids.
      *
      * @param string $rawquery
@@ -2328,7 +2368,7 @@ class booking_skill_support {
      * @return array
      */
     public static function resolve_users_for_restriction(string $rawquery): array {
-        $parts = self::split_query_list($rawquery);
+        $parts = self::split_person_list($rawquery);
         $ids = [];
         $errors = [];
         $ambiguities = [];
@@ -2372,7 +2412,7 @@ class booking_skill_support {
      * @return array
      */
     public static function resolve_users_for_booking(string $rawquery): array {
-        $parts = self::split_query_list($rawquery);
+        $parts = self::split_person_list($rawquery);
         $userids = [];
         $emails = [];
         $errors = [];
