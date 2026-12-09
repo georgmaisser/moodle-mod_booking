@@ -113,6 +113,11 @@ class get_option_details_skill extends booking_skill_base implements skill_trigg
                 // in field X of option Y", never the wording of the suite sentence.
                 'What did you enter as the location of the option you just created?',
                 'Which room is stored on the First Aid Course?',
+                // 2026-12-09 (Wunderbyte-GmbH#2898, Praxissuite P3-1 and P1-4): "Wie ausgelastet ist ...?" never reached
+                // this card, it stood at place 41 to 47 of 94 in the pre-selection. No anchor asked how full an option
+                // is ("seats left" above did not carry it). Computed before the change on the stored query vectors:
+                // place 1 to 3 with this anchor. Intent class "how full is option Y", not the wording of the suite.
+                'How full is this booking option?',
             ],
             'properties' => [
                 'optionid' => [
