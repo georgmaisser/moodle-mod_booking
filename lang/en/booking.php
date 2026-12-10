@@ -156,10 +156,10 @@ $string['agent_booking_create_option_exists_multiple'] = 'One or more booking op
 $string['agent_booking_create_option_exists_single'] = 'A booking option with this exact title already exists (id={$a}). Do you want to update this option instead of creating a new one?';
 $string['agent_booking_create_option_location_not_found_question'] = 'If this location cannot be resolved, should I create it and then continue creating the booking option?';
 $string['agent_booking_create_option_missing_title'] = 'Please provide a title for the booking option.';
-$string['agent_booking_create_option_placeholder_override_required'] = 'The fields "{$a->labels}" appear empty. To proceed, add override: ["{$a->fields}"] in the command.';
-$string['agent_booking_create_option_placeholder_override_required_single'] = 'The field "{$a->label}" appears empty. To proceed, add override: ["{$a->field}"] in the command.';
 $string['agent_booking_create_option_numbered_series_question'] = '"{$a->title}" has {$a->count} sessions on different days. Should each session become a separately bookable option of its own, or is this one option with all sessions?';
 $string['agent_booking_create_option_numbered_series_separate'] = '{$a->count} separately bookable options';
+$string['agent_booking_create_option_placeholder_override_required'] = 'The fields "{$a->labels}" appear empty. To proceed, add override: ["{$a->fields}"] in the command.';
+$string['agent_booking_create_option_placeholder_override_required_single'] = 'The field "{$a->label}" appears empty. To proceed, add override: ["{$a->field}"] in the command.';
 $string['agent_booking_create_option_plan_step_all_sessions'] = 'All sessions belong to this one option';
 $string['agent_booking_create_option_plan_step_sessions_question'] = 'This option is step {$a->index} of {$a->total} of a plan and carries {$a->count} sessions. Which session belongs to this step, or do all of them belong to this one option?';
 $string['agent_booking_create_option_which_title_question'] = 'What title should the new booking option have?';

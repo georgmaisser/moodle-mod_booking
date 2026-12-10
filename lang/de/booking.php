@@ -156,10 +156,10 @@ $string['agent_booking_create_option_exists_multiple'] = 'Eine oder mehrere Buch
 $string['agent_booking_create_option_exists_single'] = 'Eine Buchungsoption mit exakt diesem Titel existiert bereits (id={$a}). Möchten Sie diese Option statt einer Neuanlage aktualisieren?';
 $string['agent_booking_create_option_location_not_found_question'] = 'Wenn dieser Ort nicht aufgelöst werden kann, soll ich ihn anlegen und dann mit der Erstellung der Buchungsoption fortfahren?';
 $string['agent_booking_create_option_missing_title'] = 'Bitte geben Sie einen Titel für die Buchungsoption an.';
-$string['agent_booking_create_option_placeholder_override_required'] = 'Die Felder "{$a->labels}" sind leer. Um fortzufahren, fügen Sie bitte die Overrides ["{$a->fields}"] in den Befehl ein.';
-$string['agent_booking_create_option_placeholder_override_required_single'] = 'Das Feld "{$a->label}" ist leer. Um fortzufahren, fügen Sie bitte das Override ["{$a->field}"] in den Befehl ein.';
 $string['agent_booking_create_option_numbered_series_question'] = '„{$a->title}“ hat {$a->count} Termine an verschiedenen Tagen. Soll jeder Termin eine eigene, einzeln buchbare Option werden, oder ist das eine Option mit allen Terminen?';
 $string['agent_booking_create_option_numbered_series_separate'] = '{$a->count} einzeln buchbare Optionen';
+$string['agent_booking_create_option_placeholder_override_required'] = 'Die Felder "{$a->labels}" sind leer. Um fortzufahren, fügen Sie bitte die Overrides ["{$a->fields}"] in den Befehl ein.';
+$string['agent_booking_create_option_placeholder_override_required_single'] = 'Das Feld "{$a->label}" ist leer. Um fortzufahren, fügen Sie bitte das Override ["{$a->field}"] in den Befehl ein.';
 $string['agent_booking_create_option_plan_step_all_sessions'] = 'Alle Termine gehören zu dieser einen Option';
 $string['agent_booking_create_option_plan_step_sessions_question'] = 'Diese Option ist Schritt {$a->index} von {$a->total} eines Plans und trägt {$a->count} Termine. Welcher Termin gehört zu diesem Schritt, oder gehören alle zu dieser einen Option?';
 $string['agent_booking_create_option_which_title_question'] = 'Welchen Titel soll die neue Buchungsoption haben?';

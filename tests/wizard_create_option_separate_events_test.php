@@ -222,10 +222,11 @@ final class wizard_create_option_separate_events_test extends booking_advanced_t
         $this->assertContains((string)$dto->status, ['pass', 'soft_block'], json_encode($dto->issues));
 
         // One session, or two sessions on the same day, are one option without a question.
-        foreach ([[$sessions[0]], [$sessions[0], [
+        $sameday = [
             'coursestarttime' => date('Y-m-d\TH:i:s', $monday + 4 * HOURSECS),
             'courseendtime' => date('Y-m-d\TH:i:s', $monday + 6 * HOURSECS),
-        ]]] as $oneday) {
+        ];
+        foreach ([[$sessions[0]], [$sessions[0], $sameday]] as $oneday) {
             $command = ['text' => 'KI in Moodle', 'optiondates' => $oneday, 'outputlang' => 'en'];
             $dto = $skill->preflight($command, $contextid, $adminid);
             $this->assertNotContains(
