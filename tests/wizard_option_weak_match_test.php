@@ -186,4 +186,115 @@ final class wizard_option_weak_match_test extends booking_advanced_testcase {
         $this->assertContains((string)$dto->status, ['pass', 'soft_block'], json_encode($dto->issues));
         $this->assertSame($this->options['Pilates am Abend'], (int)((array)$dto->preparedinput)['optionid']);
     }
+
+    /**
+     * An option whose location is "Europahalle", beside the four of the setup.
+     *
+     * @return int Option id.
+     */
+    private function option_in_the_europahalle(): int {
+        global $DB;
+        $bookingid = (int)$DB->get_field('course_modules', 'instance', ['id' => $this->cmid], MUST_EXIST);
+        $gen = $this->getDataGenerator()->get_plugin_generator('mod_booking');
+        $id = (int)$gen->create_option([
+            'bookingid' => $bookingid, 'text' => 'Seminar on Violence', 'maxanswers' => 20, 'type' => 0,
+            'location' => 'Europahalle',
+        ])->id;
+        // The location as the option search reads it, whatever the generator did with the field.
+        $DB->set_field('booking_options', 'location', 'Europahalle', ['id' => $id]);
+        singleton_service::destroy_instance();
+        \cache_helper::purge_all();
+        return $id;
+    }
+
+    /**
+     * For a write, a hit that the title does not carry is no hit.
+     *
+     * Praxissuite row B1-d, thread 18332 and 19 stored cards: after "und die trainerin?", "bei allen" the model sent
+     * the option query "alle". The option search also reads other fields and parts of words; the letters "alle" stand
+     * in the location "Europahalle" of one option, the only hit among 189, and that option got the trainer.
+     */
+    public function test_a_hit_outside_the_title_is_no_hit_for_a_write(): void {
+        $this->option_in_the_europahalle();
+
+        foreach (['alle', 'halle', 'ropaha', 'Europahalle'] as $query) {
+            $write = booking_skill_support::resolve_single_option($this->cmid, $query, '', true);
+            $this->assertSame('error', (string)$write['status'], $query . ': ' . json_encode($write));
+            $this->assertSame('OPTION_WEAK_MATCH', (string)($write['issue_code'] ?? ''), $query);
+        }
+    }
+
+    /**
+     * A reading skill keeps such a hit: looking an option up by its location harms nothing.
+     */
+    public function test_a_read_keeps_a_hit_outside_the_title(): void {
+        $id = $this->option_in_the_europahalle();
+
+        $read = booking_skill_support::resolve_single_option($this->cmid, 'Europahalle', '');
+        $this->assertSame('ok', (string)$read['status'], json_encode($read));
+        $this->assertSame($id, (int)$read['optionid']);
+    }
+
+    /**
+     * A word of the title is firm ground for a write; a part of a title word is not.
+     */
+    public function test_a_word_of_the_title_is_a_hit_for_a_write_and_a_part_of_one_is_not(): void {
+        $id = $this->option_in_the_europahalle();
+
+        foreach (['Seminar', 'violence', 'Seminar on Violence', 'seminar violence'] as $query) {
+            $write = booking_skill_support::resolve_single_option($this->cmid, $query, '', true);
+            $this->assertSame('ok', (string)$write['status'], $query . ': ' . json_encode($write));
+            $this->assertSame($id, (int)$write['optionid'], $query);
+        }
+        $write = booking_skill_support::resolve_single_option($this->cmid, 'Pilates', '', true);
+        $this->assertSame($this->options['Pilates am Abend'], (int)($write['optionid'] ?? 0), json_encode($write));
+
+        foreach (['Semin', 'iolen'] as $query) {
+            $write = booking_skill_support::resolve_single_option($this->cmid, $query, '', true);
+            $this->assertSame('error', (string)$write['status'], $query . ': ' . json_encode($write));
+            $this->assertSame('OPTION_WEAK_MATCH', (string)($write['issue_code'] ?? ''), $query);
+            // A read takes the part of a word as before.
+            $read = booking_skill_support::resolve_single_option($this->cmid, $query, '');
+            $this->assertSame('ok', (string)$read['status'], $query . ': ' . json_encode($read));
+        }
+    }
+
+    /**
+     * The trainer skill prepares no change for the option the word hit; it offers the options of the activity.
+     */
+    public function test_update_option_trainer_offers_choices_for_a_hit_outside_the_title(): void {
+        global $USER;
+        $id = $this->option_in_the_europahalle();
+
+        $dto = (new update_option_trainer_skill())->preflight(
+            ['optionquery' => 'alle', 'teacherids' => [(int)$USER->id]],
+            $this->contextid,
+            (int)$USER->id
+        );
+
+        $this->assertNotContains((string)$dto->status, ['pass', 'soft_block'], json_encode($dto->issues));
+        $issue = $this->issues($dto)[0];
+        $this->assertSame('OPTION_RESOLUTION_FAILED', (string)$issue['code']);
+        $this->assertSame('optionid', (string)($issue['field'] ?? ''));
+        $ids = array_map(static fn(array $candidate): int => (int)$candidate['id'], (array)$issue['candidates']);
+        $this->assertCount(5, $ids, json_encode($issue));
+        $this->assertContains($id, $ids);
+    }
+
+    /**
+     * update_option does the same for a change of the option itself.
+     */
+    public function test_update_option_offers_choices_for_a_hit_outside_the_title(): void {
+        global $USER;
+        $this->option_in_the_europahalle();
+
+        $dto = (new update_option_skill())->preflight(
+            ['optionquery' => 'alle', 'maxanswers' => 10],
+            $this->contextid,
+            (int)$USER->id
+        );
+
+        $this->assertNotContains((string)$dto->status, ['pass', 'soft_block'], json_encode($dto->issues));
+        $this->assertSame('OPTION_RESOLUTION_FAILED', (string)$this->issues($dto)[0]['code']);
+    }
 }

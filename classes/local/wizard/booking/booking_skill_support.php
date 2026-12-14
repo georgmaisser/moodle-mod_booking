@@ -1204,10 +1204,34 @@ class booking_skill_support {
             ];
         }
 
-        $found = self::search_option_candidates($cmid, $query, 5, $when);
+        // A write looks at more hits than it lists: those its title does not carry are sorted out below.
+        $found = self::search_option_candidates($cmid, $query, $forwrite ? 50 : 5, $when);
         $rows = $found['rows'];
         $total = (int)$found['total'];
         $weak = false;
+        if ($forwrite && !empty($rows) && trim($when) === '') {
+            // A change acts on an option that is named by its title. The search reads other fields too and matches
+            // parts of words: "alle" stands in the location "Europahalle" of one option, the only hit among 189, and
+            // that option got the trainer (Praxissuite B1-d, thread 18332; 19 stored cards). For a write only hits
+            // whose title carries the request count; when none does, it is a miss like the weak match below. With a
+            // date beside the text the day is the anchor and the hits stay as they are.
+            $carried = array_values(array_filter(
+                $rows,
+                static fn(array $row): bool => self::title_carries_query($row, $query)
+            ));
+            if (empty($carried)) {
+                return [
+                    'status' => 'error',
+                    'issue_code' => 'OPTION_WEAK_MATCH',
+                    'message' => 'No option title carries optionquery "' . $query . '": it matched another field or a '
+                        . 'part of a word only.',
+                ];
+            }
+            $total = count($carried);
+            $rows = array_slice($carried, 0, 5);
+        } else if ($forwrite) {
+            $rows = array_slice($rows, 0, 5);
+        }
         if (empty($rows)) {
             // The phrase as a whole matches nothing: its words one by one, the rarest matches first.
             $found = self::search_option_candidates_by_words($cmid, $query, 5, $when);
@@ -1253,6 +1277,29 @@ class booking_skill_support {
             'status' => 'ok',
             'optionid' => (int)$rows[0]['optionid'],
         ];
+    }
+
+    /**
+     * Whether the title of an option carries a request: words of the request are whole words of the title.
+     *
+     * The only word of a request, or two and more of its words, are firm ground. One word of a request of several is
+     * thin (the weak match of the word search), and a part of a title word is no word of the title.
+     *
+     * @param array $row A row of {@see self::search_option_candidates()}.
+     * @param string $query
+     * @return bool
+     */
+    private static function title_carries_query(array $row, string $query): bool {
+        $split = static fn(string $text): array => array_values(array_unique(array_filter(
+            preg_split('/[^\p{L}\p{N}]+/u', \core_text::strtolower($text)) ?: [],
+            static fn(string $word): bool => $word !== ''
+        )));
+        $words = $split($query);
+        if (empty($words)) {
+            return false;
+        }
+        $behind = count(array_intersect($words, $split(($row['titleprefix'] ?? '') . ' ' . ($row['text'] ?? ''))));
+        return $behind >= 2 || (count($words) === 1 && $behind === 1);
     }
 
     /**
