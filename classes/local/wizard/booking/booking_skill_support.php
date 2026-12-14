@@ -1492,6 +1492,10 @@ class booking_skill_support {
         );
 
         if (empty($rows)) {
+            // The phrase as a whole is part of no title: every word of it in one title, in any order.
+            $rows = self::options_with_all_words_in_title($select, $query);
+        }
+        if (empty($rows)) {
             return ['status' => 'not_found'];
         }
 
@@ -1513,6 +1517,41 @@ class booking_skill_support {
             ];
         }
         return ['status' => 'ambiguous', 'candidates' => $candidates];
+    }
+
+    /**
+     * Options of the whole site whose title holds every word of a query as a whole word.
+     *
+     * "ki aufbaukurs" names "KI im Unterricht Aufbaukurs (Baseline)": the words stand in the title, but not side by
+     * side, so the phrase matched nothing and the question for another title came back (Praxissuite D2-d, threads
+     * 18144 to 18146). Only whole words count ("ki" is no word of "Kino am Abend") and they have to stand in one
+     * title. A query of one word is the phrase itself; a long sentence is no title.
+     *
+     * @param string $select The select of {@see self::activity_for_option_query()} up to and including its WHERE.
+     * @param string $query
+     * @return \stdClass[] Rows of that select.
+     */
+    private static function options_with_all_words_in_title(string $select, string $query): array {
+        global $DB;
+
+        $words = array_values(array_unique(array_filter(
+            preg_split('/[^\p{L}\p{N}]+/u', \core_text::strtolower($query)) ?: [],
+            static fn(string $word): bool => $word !== ''
+        )));
+        if (count($words) < 2 || count($words) > 8) {
+            return [];
+        }
+        $conditions = [];
+        $params = [];
+        foreach ($words as $index => $word) {
+            $conditions[] = $DB->sql_like('bo.text', ':word' . $index, false);
+            $params['word' . $index] = '%' . $DB->sql_like_escape($word) . '%';
+        }
+        $rows = $DB->get_records_sql($select . implode(' AND ', $conditions), $params, 0, 200);
+        return array_filter($rows, static function (\stdClass $row) use ($words): bool {
+            $titlewords = preg_split('/[^\p{L}\p{N}]+/u', \core_text::strtolower((string)$row->text)) ?: [];
+            return empty(array_diff($words, $titlewords));
+        });
     }
 
     /**
