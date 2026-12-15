@@ -309,7 +309,8 @@ class update_option_trainer_skill extends booking_skill_base implements
                     $cmid,
                     self::scalar_string($preparedinput['optionquery'] ?? ''),
                     self::scalar_string($preparedinput['optionwhen'] ?? ''),
-                    $lang
+                    $lang,
+                    $userid
                 );
                 return $this->invalid($issues);
             }

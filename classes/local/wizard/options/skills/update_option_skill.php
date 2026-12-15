@@ -516,7 +516,8 @@ class update_option_skill extends booking_skill_base implements
                         $cmid,
                         (string)$input['optionquery'],
                         (string)($input['optionwhen'] ?? ''),
-                        $lang
+                        $lang,
+                        $userid
                     );
                     return $this->invalid($issues);
                 } else if ($result['status'] === 'ok') {

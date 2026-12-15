@@ -313,7 +313,7 @@ class get_option_details_skill extends booking_skill_base implements skill_trigg
         }
         if ($status === 'error' || $status === 'ambiguity') {
             return $this->invalid([
-                $this->option_resolution_issue($resolved, $cmid, $query, '', $this->get_output_language($input)),
+                $this->option_resolution_issue($resolved, $cmid, $query, '', $this->get_output_language($input), $userid),
             ]);
         }
         return $structure;

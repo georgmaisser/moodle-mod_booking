@@ -1856,11 +1856,23 @@ abstract class booking_skill_base extends base_skill {
      * @param string $query The option query as given.
      * @param string $when The date qualifier as given.
      * @param string $lang Output language.
+     * @param int $userid Acting user; with it a miss lists the options this conversation created first.
      * @return array Issue in the choice shape of option_miss_choices_issue().
      */
-    protected function option_resolution_issue(array $result, int $cmid, string $query, string $when, string $lang = ''): array {
+    protected function option_resolution_issue(
+        array $result,
+        int $cmid,
+        string $query,
+        string $when,
+        string $lang = '',
+        int $userid = 0
+    ): array {
         if ((string)($result['status'] ?? '') !== 'ambiguity') {
-            return $this->option_miss_choices_issue('OPTION_RESOLUTION_FAILED', $cmid, [], $lang);
+            // The options this conversation created lead the list: after "bei allen" or "die fünf neuen" they are
+            // what the person most likely means, and among 50 options by start they were not even listed (B1-d,
+            // 14.12.2026). The order follows the state of the conversation, never the wording of the request.
+            $own = $userid > 0 ? booking_skill_support::option_ids_created_in_conversation($cmid, $userid) : [];
+            return $this->option_miss_choices_issue('OPTION_RESOLUTION_FAILED', $cmid, $own, $lang);
         }
         $hits = array_values(array_filter(array_map(
             static fn(array $row): int => (int)($row['optionid'] ?? 0),
