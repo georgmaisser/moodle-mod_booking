@@ -164,7 +164,8 @@ class bulk_update_options_skill extends booking_skill_base implements
                 . 'applied to every matched option.',
             'when' => 'The user wants the same fields changed on many booking options at once, or only where a field is empty.',
             'is' => 'Many options in one call.',
-            'not' => 'One single option (update_option).',
+            // The trainer skill names this one for several options; a fence between two cards is mutual.
+            'not' => 'One single option (update_option); the trainer of one single option (update_option_trainer).',
             'readonly' => $this->is_read_only(),
             'fallback_confirm_string_key' => 'ai_status_confirm_booking_bulk_update_options',
             'fallback_taskcall_string_key' => 'ai_status_taskcall_booking_bulk_update_options',

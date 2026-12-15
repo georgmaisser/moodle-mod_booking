@@ -111,8 +111,12 @@ class update_option_trainer_skill extends booking_skill_base implements
             'description' => 'Assign or replace the trainer(s) who RUN, lead or teach an existing booking option. Name the option '
                 . '(optionquery) and the person (teacherquery); both are resolved, no ids needed. This task only updates the '
                 . 'trainer assignment and leaves the other option fields unchanged.',
-            'is' => 'Trainers of an option.',
-            'not' => 'Participants booked into the option (book_users).',
+            // ONE option, and a pointer to the bulk skill: after the bulk skill's question "the 5 options of this
+            // conversation or all 194?" the selector took this skill for the reply in 24 of 48 stored turns, with
+            // these two lines in 7 (replay of 15.12.2026, wizard_trainer_card_one_option_test).
+            'is' => 'Trainers of ONE option.',
+            'not' => 'Participants booked into the option (book_users); the same trainer for several options at once '
+                . '(bulk_update_options).',
             'readonly' => $this->is_read_only(),
             'example_utterances' => [
                 'The course needs two people running it: add both as trainers',
